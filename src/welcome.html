@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Welcome to Not Sent Yet</title>
+    <link rel="stylesheet" href="page-style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icons/icon-128.png" alt="" />
+        <h1>Not Sent Yet is on</h1>
+      </header>
+      <p class="lead">
+        Many sites send your email address, and sometimes what you type, to ad and analytics
+        companies before you press Submit. Not Sent Yet holds it back until you do.
+      </p>
+
+      <h2>The one thing to know</h2>
+      <p>
+        It waits for Submit. While you type, anything going to a known tracker with your typing in
+        it is held. Press a submit button, or Enter, and the site works as it always does. Close the
+        tab instead, and what you typed never left your browser.
+      </p>
+
+      <h2>What you see</h2>
+      <p>
+        A number on the Not Sent Yet icon counts what it held on the page. The first time on a
+        page, a short note says what and from whom:
+      </p>
+      <p class="example">Not sent yet: your email address was kept from LiveRamp.</p>
+      <p>Click the icon for the list, by detail and company.</p>
+
+      <h2>Hold your email on every page (optional)</h2>
+      <p>
+        Once you’re signed in, a site already has your email, and some send it to ad companies on
+        every page, scrambled into a code. Add it here and Not Sent Yet holds it from them too.
+        Sign-in and payment services still get it. You can change this in
+        <a href="settings.html#your-details">Settings</a>.
+      </p>
+      <form class="add-detail" id="email-form" novalidate>
+        <label for="email-input">Email address</label>
+        <div class="add-row">
+          <input id="email-input" type="email" autocomplete="email" spellcheck="false" aria-describedby="details-said" />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <ul class="paused" id="email-list" aria-label="Saved email addresses"></ul>
+      <p role="status" id="details-said"></p>
+
+      <h2>If a site misbehaves</h2>
+      <p>
+        Click the icon and switch <strong>Hold on this site</strong> off, then reload. You can turn
+        the note off, or hold typing from every other site and not only trackers, in
+        <a href="settings.html">Settings</a>.
+      </p>
+
+      <h2>What it doesn't do</h2>
+      <p>
+        It doesn't block trackers in general or change what happens after you submit. Use it beside
+        an ad blocker, not instead of one.
+      </p>
+
+      <h2>Your privacy</h2>
+      <p>
+        Nothing leaves your browser. What you type is held in the tab's memory only and is never
+        saved. An email you add here is kept in this browser only. <a href="privacy.html">Read the privacy page.</a>
+      </p>
+      <p>
+        Something not right?
+        <a href="https://nickharder.github.io/plot-armor-site/support.html#not-sent-yet">Report a problem</a>.
+      </p>
+    </main>
+    <script src="welcome.js"></script>
+  </body>
+</html>

@@ -1,0 +1,6 @@
+node_modules/
+# The built extension: npm run build writes it.
+dist/
+*.zip
+test-results/
+.DS_Store

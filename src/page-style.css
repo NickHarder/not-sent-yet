@@ -1,0 +1,165 @@
+/* The welcome, settings and privacy pages, in the extension family's tokens. */
+:root {
+  --ground: #f5f1e8;
+  --ink: #1f2430;
+  --muted: #5f6370;
+  --hairline: #e4ded1;
+  --accent: #7a4e0b;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #141a28;
+    --ink: #f5f1e8;
+    --muted: #a9adb8;
+    --hairline: #2a3142;
+    --accent: #f6d67a;
+  }
+}
+/* The ground fills the whole tab, not only the height of the text. */
+html {
+  background: var(--ground);
+}
+body {
+  font:
+    16px / 1.6 system-ui,
+    sans-serif;
+  margin: 0;
+  color: var(--ink);
+  background: var(--ground);
+}
+main {
+  max-width: 38rem;
+  margin: 3rem auto;
+  padding: 0 1.5rem;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+header img {
+  width: 40px;
+  height: 40px;
+}
+h1 {
+  font-size: 1.5rem;
+  margin: 0;
+}
+h2 {
+  font-size: 1.1rem;
+  margin: 2rem 0 0.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--hairline);
+}
+.lead {
+  color: var(--muted);
+  font-size: 1.05rem;
+}
+strong {
+  color: var(--accent);
+}
+a {
+  color: var(--accent);
+}
+kbd {
+  font: inherit;
+  padding: 0 0.3rem;
+  border: 1px solid var(--hairline);
+  border-radius: 0.25rem;
+}
+/* The settings page's rows and switches, like the popup's. */
+.setting {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 0;
+}
+.setting + .setting {
+  border-top: 1px solid var(--hairline);
+}
+.setting p {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.3rem 0.9rem;
+  border-radius: 1rem;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+button[role="switch"] {
+  min-width: 4rem;
+}
+button[role="switch"][aria-checked="true"] {
+  background: var(--accent);
+  color: var(--ground);
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+ul.paused {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+ul.paused li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.4rem 0;
+}
+/* The forms that add a saved detail. */
+.add-detail {
+  margin-top: 1rem;
+}
+.add-detail label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+.add-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.add-row input {
+  flex: 1;
+  font: inherit;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--muted);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--ink);
+}
+.add-row input:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.add-row input[aria-invalid="true"] {
+  border-color: var(--accent);
+  border-width: 2px;
+}
+.small {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.example {
+  padding: 0.75rem 1rem;
+  background: var(--card, #ffffff);
+  border: 1px solid var(--hairline);
+  border-left: 4px solid var(--accent);
+  border-radius: 0.6rem;
+}
+@media (prefers-color-scheme: dark) {
+  .example {
+    background: #1b2233;
+  }
+}

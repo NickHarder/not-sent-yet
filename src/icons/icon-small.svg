@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 16 96 96">
+  <title>Not Sent Yet</title>
+  <!-- The 16 px drawing: the tile fills the canvas, the arrow is bolder and plain, the bar stays. -->
+  <rect x="16" y="16" width="96" height="96" rx="20" fill="#7a4e0b"/>
+  <path d="M28 34 L82 64 L28 94 L38 64 Z" fill="#ffffff" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="88" y="36" width="14" height="56" rx="7" fill="#f6d67a"/>
+</svg>

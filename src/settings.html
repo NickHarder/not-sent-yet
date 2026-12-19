@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Not Sent Yet settings</title>
+    <link rel="stylesheet" href="page-style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icons/icon-128.png" alt="" />
+        <h1>Settings</h1>
+      </header>
+      <p class="lead">Changes apply to pages you open or reload after.</p>
+
+      <h2>Holding</h2>
+      <div class="setting">
+        <div>
+          <span id="on-label">Hold typing until Submit</span>
+          <p>Off means Not Sent Yet does nothing anywhere.</p>
+        </div>
+        <button type="button" role="switch" aria-checked="true" aria-labelledby="on-label" id="on-switch">On</button>
+      </div>
+      <div class="setting">
+        <div>
+          <span id="strict-label">Hold from every other site too</span>
+          <p>Not only known trackers. Stricter, and more likely to upset a site.</p>
+        </div>
+        <button type="button" role="switch" aria-checked="false" aria-labelledby="strict-label" id="strict-switch">Off</button>
+      </div>
+      <div class="setting">
+        <div>
+          <span id="note-label">Show a note on the page</span>
+          <p>Once per page, the first time something is held.</p>
+        </div>
+        <button type="button" role="switch" aria-checked="true" aria-labelledby="note-label" id="note-switch">On</button>
+      </div>
+
+      <h2 id="your-details">Your details</h2>
+      <p class="lead">
+        Save your email address or phone number, and it is held from trackers on every page, even
+        when a site already knows it and you don’t type it. Sign-in and payment services still get
+        it.
+      </p>
+      <form class="add-detail" id="email-form" novalidate>
+        <label for="email-input">Email address</label>
+        <div class="add-row">
+          <input id="email-input" type="email" autocomplete="email" spellcheck="false" aria-describedby="details-said" />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <ul class="paused" id="email-list" aria-label="Saved email addresses"></ul>
+      <form class="add-detail" id="phone-form" novalidate>
+        <label for="phone-input">Phone number</label>
+        <div class="add-row">
+          <input id="phone-input" type="tel" autocomplete="tel" aria-describedby="details-said" />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <ul class="paused" id="phone-list" aria-label="Saved phone numbers"></ul>
+      <p class="small">Kept in this browser only, never synced or sent anywhere. Up to 5 email addresses and 3 phone numbers.</p>
+      <p role="status" id="details-said"></p>
+
+      <h2>Paused sites</h2>
+      <p id="no-paused" class="lead">No sites are paused. Pause one from the popup.</p>
+      <ul class="paused" id="paused-list"></ul>
+
+      <h2>Count</h2>
+      <div class="setting">
+        <p id="total-words"></p>
+        <button type="button" id="forget">Forget the count</button>
+      </div>
+      <p role="status" id="said"></p>
+    </main>
+    <script src="settings.js"></script>
+  </body>
+</html>

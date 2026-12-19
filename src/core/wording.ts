@@ -1,0 +1,109 @@
+/**
+ * Every sentence Not Sent Yet shows about what it held: the page note, the popup's list and
+ * counts. Words follow the family's voice: plain, short, "your browser", no exclamation marks.
+ */
+import type { DetailKind, DisguiseHow } from "./disguises.ts";
+
+/** What the popup lists for one held send. */
+export interface HeldEntry {
+  /** What was held; "typing" stands for a session recorder's paused upload. */
+  readonly kind: DetailKind | "typing";
+  readonly how: DisguiseHow;
+  readonly company: string;
+  readonly site: string;
+  /** When, in milliseconds since 1970. */
+  readonly at: number;
+}
+
+/** Each kind of detail, named as a person would. */
+const DETAIL_NAMES: Record<DetailKind | "typing", string> = {
+  email: "email address",
+  phone: "phone number",
+  password: "password",
+  name: "name",
+  text: "typing",
+  typing: "typing",
+};
+
+/** A kind of detail named in a sentence: "email address". */
+export function detailName(kind: DetailKind | "typing"): string {
+  return DETAIL_NAMES[kind];
+}
+
+/** Capitalise a sentence's first letter. */
+function capitalised(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A held send's first column in the popup: "Email address, hashed". */
+export function entryDetailWords(entry: Pick<HeldEntry, "kind" | "how">): string {
+  if (entry.kind === "typing") {
+    return "Typing, recorder paused";
+  }
+  const name = capitalised(detailName(entry.kind));
+  return entry.how === "as typed" ? name : `${name}, ${entry.how}`;
+}
+
+/** A held send's second column: "LiveRamp, 2:14 PM". */
+export function entryWhoWords(entry: Pick<HeldEntry, "company" | "at">, locale?: string): string {
+  const time = new Date(entry.at).toLocaleTimeString(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${entry.company}, ${time}`;
+}
+
+/** The note shown on the page the first time something is held there. */
+export function pageNoteWords(kind: DetailKind | "typing", company: string): string {
+  if (kind === "typing") {
+    return `Not sent yet: ${company} won't get your typing until you submit.`;
+  }
+  return `Not sent yet: your ${detailName(kind)} was kept from ${company}.`;
+}
+
+/** "1 send" or "3 sends". */
+function sends(count: number): string {
+  return count === 1 ? "1 send" : `${count.toLocaleString("en-US")} sends`;
+}
+
+/** The popup's headline for the current tab. */
+export function tabHeadline(site: string | null, count: number): string {
+  if (site === null) {
+    return "Not Sent Yet works on web pages.";
+  }
+  if (count === 0) {
+    return `Nothing typed on ${site} has gone to a tracker.`;
+  }
+  return `Held on ${site}: ${sends(count)}`;
+}
+
+/** The popup's line under the headline. */
+export function tabSubline(count: number, isPaused: boolean, isOn: boolean): string {
+  if (!isOn) {
+    return "Switched off. Typed details are not held anywhere.";
+  }
+  if (isPaused) {
+    return "Paused on this site.";
+  }
+  return count === 0 ? "It waits for you to press Submit." : "Kept until you press Submit.";
+}
+
+/** The popup's lifetime line. */
+export function totalWords(total: number): string {
+  return total === 0 ? "Nothing held yet." : `${sends(total)} held since you added it.`;
+}
+
+/**
+ * The popup's line when saved details went to a site that isn't a known tracker and were let
+ * through: "Not held: your saved email address went to a site that isn't a known tracker, 3 times."
+ */
+export function notedWords(kinds: readonly (DetailKind | "typing")[], count: number): string {
+  if (count === 0 || kinds.length === 0) {
+    return "";
+  }
+  const names = [...new Set(kinds)].map(detailName);
+  const what =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const times = count === 1 ? "" : `, ${count.toLocaleString("en-US")} times`;
+  return `Not held: your saved ${what} went to a site that isn’t a known tracker${times}. To hold it there too, turn on Hold from every other site.`;
+}
