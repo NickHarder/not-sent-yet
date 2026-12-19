@@ -147,10 +147,10 @@ export async function takeShots(): Promise<Shots> {
     await popupPage.waitForTimeout(500);
     const popup = await popupPage.locator("body").screenshot();
 
-    await worker.evaluate(
-      async (details) => chrome.storage.local.set({ savedDetails: details }),
-      { emails: [DEMO_EMAIL], phones: ["+15551234567"] },
-    );
+    await worker.evaluate(async (details) => chrome.storage.local.set({ savedDetails: details }), {
+      emails: [DEMO_EMAIL],
+      phones: ["+15551234567"],
+    });
     const settingsPage = await context.newPage();
     await settingsPage.setViewportSize({ width: 900, height: 1400 });
     await settingsPage.goto(`chrome-extension://${extensionId}/settings.html`);
