@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Not Sent Yet</title>
+  <!-- The family's template: a 96 px tile in the deep accent with 16 px clear on every side, a white
+       glyph and one bright mark. Here a send arrow stopped by a butter bar in front of its nose:
+       the send, held. -->
+  <rect x="16" y="16" width="96" height="96" rx="22" fill="#7a4e0b"/>
+  <path d="M30 40 L82 64 L30 88 L37 64 Z" fill="#ffffff" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M37 64 H62" stroke="#7a4e0b" stroke-width="5" stroke-linecap="round"/>
+  <rect x="89" y="42" width="10" height="44" rx="5" fill="#f6d67a"/>
+</svg>

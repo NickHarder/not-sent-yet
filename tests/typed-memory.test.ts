@@ -1,0 +1,87 @@
+/** Remembering typed values by form, finding them inside requests, and releasing them on submit. */
+import { describe, expect, it } from "vitest";
+
+import { sha256Hex } from "../src/core/hashes.ts";
+import {
+  decodedForMatching,
+  MOST_VERSIONS_PER_FIELD,
+  TypedMemory,
+} from "../src/core/typed-memory.ts";
+
+/** A memory with an email typed one key at a time into a sign-up form. */
+function memoryWithTypedEmail(): TypedMemory {
+  const memory = new TypedMemory();
+  const email = "jane.doe@example.com";
+  for (let length = 1; length <= email.length; length += 1) {
+    memory.remember("1", "signup", "email", email.slice(0, length));
+  }
+  return memory;
+}
+
+describe("TypedMemory", () => {
+  it("finds a typed email in a body, an encoded address, Base64 and a hash", () => {
+    const memory = memoryWithTypedEmail();
+    expect(memory.findIn(['{"email":"jane.doe@example.com"}'])).toEqual({
+      kind: "email",
+      how: "as typed",
+    });
+    expect(memory.findIn(["https://t.example/p?e=jane.doe%40example.com"])).toEqual({
+      kind: "email",
+      how: "as typed",
+    });
+    expect(memory.findIn([`u=${btoa("jane.doe@example.com").replace(/=+$/, "")}`])).toEqual({
+      kind: "email",
+      how: "encoded",
+    });
+    expect(memory.findIn([`em=${sha256Hex("jane.doe@example.com")}`])).toEqual({
+      kind: "email",
+      how: "hashed",
+    });
+  });
+
+  it("finds a half-typed value that a script sent while the person typed", () => {
+    const memory = memoryWithTypedEmail();
+    expect(memory.findIn(["q=jane.doe%40ex"])).toEqual({ kind: "email", how: "as typed" });
+  });
+
+  it("finds nothing in an unrelated request", () => {
+    expect(memoryWithTypedEmail().findIn(["https://t.example/p?page=home&id=42"])).toBeNull();
+  });
+
+  it("releases one form on submit and keeps the others", () => {
+    const memory = memoryWithTypedEmail();
+    memory.remember("2", "search", "text", "winter boots");
+    memory.release("signup");
+    expect(memory.findIn(["jane.doe@example.com"])).toBeNull();
+    expect(memory.findIn(["q=winter+boots"])).toEqual({ kind: "text", how: "as typed" });
+    memory.release("search");
+    expect(memory.isHolding).toBe(false);
+  });
+
+  it("limits a search to some kinds", () => {
+    const memory = memoryWithTypedEmail();
+    memory.remember("3", "signup", "password", "hunter2!");
+    expect(memory.findIn(["jane.doe@example.com"], new Set(["password"]))).toBeNull();
+    expect(memory.findIn(["p=hunter2!"], new Set(["password"]))).toEqual({
+      kind: "password",
+      how: "as typed",
+    });
+    expect(memory.isHoldingPassword).toBe(true);
+  });
+
+  it("keeps at most a set number of versions per field, the newest", () => {
+    const memory = new TypedMemory();
+    for (let index = 0; index < MOST_VERSIONS_PER_FIELD + 20; index += 1) {
+      memory.remember("1", "f", "text", `value number ${index}`);
+    }
+    expect(memory.findIn(["value number 0&"])).toBeNull();
+    expect(memory.findIn([`value number ${MOST_VERSIONS_PER_FIELD + 19}`])).not.toBeNull();
+  });
+});
+
+describe("decodedForMatching", () => {
+  it("decodes twice, turns + into spaces and survives malformed escapes", () => {
+    expect(decodedForMatching("a%2540b+c")).toBe("a@b c");
+    expect(decodedForMatching("100%+off%40x")).toBe("100% off@x");
+  });
+});

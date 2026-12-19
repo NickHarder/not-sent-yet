@@ -1,0 +1,93 @@
+# Not Sent Yet: Chrome Web Store listing
+
+## Name
+
+Not Sent Yet
+
+## Summary (97 characters; the manifest's description)
+
+Keeps what you type in forms from trackers until you press Submit. Nothing leaves your browser.
+
+## Description
+
+Keeps what you type in forms from trackers until you press Submit.
+
+Many sites send the email you type into a sign-up box to data brokers, ad pixels and session
+recorders before you press anything. A 2022 study of the top 100,000 sites (Leaky Forms, USENIX
+Security) found it on 2,950 of them, and passwords on 52. Not Sent Yet holds those sends.
+
+- Holds sends to known trackers that carry what you've typed, whether as typed, encoded or hashed.
+- Holds your password from every other site, listed or not.
+- Pauses session recorders on the page while a form has typing you haven't sent.
+- Lets everything go the moment you press Submit, so the site works as usual. Close the tab
+  instead, and it never left.
+- Shows what it held and from whom, in a short note on the page and in the toolbar popup.
+- Pause any site in one click, or hold from every other site too with the stricter mode.
+
+Works beside your ad blocker. It has no server, makes no network requests of its own and keeps
+what you type only in the browser's memory until the tab closes. Nothing leaves your browser.
+
+## Category
+
+Privacy & Security.
+
+## Single purpose
+
+Stops web pages from sending what a person types into a form to third parties before the person
+submits the form.
+
+## Permission justifications
+
+- **Host permission on all sites** and the **content script**: forms that leak are on any site, so
+  Not Sent Yet watches typing in form fields on every page to know what to hold. It reads only the
+  fields a person types in, and keeps those values in the browser's session memory.
+- **declarativeNetRequest**: adds rules for the current tab only, while a form has unsent typing,
+  that block requests carrying what was typed to trackers, and that pause session recorders. The
+  rules are removed when the form is submitted or the tab is closed.
+- **scripting**: registers the small script that runs in the page itself to stop sends whose
+  bodies carry what was typed (fetch, beacons, WebSockets), which network rules can't see; and
+  unregisters it on sites the person pauses.
+- **storage**: keeps the settings (on or off, paused sites, stricter mode, page note) and the count
+  of sends held, in local storage; and each tab's typing and holds in session storage, cleared when
+  the tab closes or the browser quits.
+- **activeTab**: lets the toolbar popup read which of its rules matched on the current tab, to say
+  what it held there.
+
+## Remote code
+
+No. Every script and the tracker list are in the package.
+
+## Data usage (privacy practices tab)
+
+- Handles "Personally identifiable information" and "Authentication information" only in the sense
+  that it reads what the person types into forms, in the browser, to hold it back from trackers. It
+  never stores it beyond the tab's session, and never transmits it. Nothing is collected.
+- Certify: not sold to third parties; not used or transferred for purposes unrelated to the single
+  purpose; not used for creditworthiness or lending.
+
+## Privacy policy URL
+
+https://nickharder.github.io/plot-armor-site/not-sent-yet/privacy.html (a copy of
+`src/privacy.html`, to be placed in the plot-armor-site repository with a "Not Sent Yet" section
+on `support.html`).
+
+## Images and video
+
+Made from the built extension on the made-up shop in `tests/demo-page.ts`, in the family's frames
+(`tools/store-frames.ts`, shared with the other extensions), by `node tools/make-store-images.ts`
+and `node tools/make-promo-videos.ts` after `npm run build`:
+
+| File | What it shows |
+|---|---|
+| `store/images/screenshot-1-effect.png` | "Type freely. Send when you mean it." The shop's sign-up form with the page note. |
+| `store/images/screenshot-2-before-after.png` | "Stop the sends before Submit." What each tracker received without and with Not Sent Yet, from a real run. |
+| `store/images/screenshot-3-popup.png` | "See what it held, and from whom." The popup listing what it held and from whom. |
+| `store/images/screenshot-4-control.png` | "Pause any site in one click." The settings page. |
+| `store/images/screenshot-5-privacy.png` | "Nothing leaves your browser." The welcome page. |
+| `store/images/promo-tile-440x280.png` | Small promo tile: icon and name, full bleed in ochre. |
+| `store/images/marquee-tile-1400x560.png` | Marquee tile, in ochre: icon, name, "An extension by Nick Harder" and the popup. |
+| `store/promo-trailer.mp4` | 40 seconds, 1920x1080, with music in A major, for the listing's YouTube video: an email typed into a sign-up box while lines run to LiveRamp, Meta Pixel, Google Analytics and Hotjar ("They already have your email."), the extension holding it, the lines cut and "Held" on each ("Type freely. Send when you mean it."), the popup, where it helps, and the end card. |
+| `store/promo-video.mp4` | 15 seconds, 1280x720, with music, for X and LinkedIn: the leak, the hold, the end card. |
+| `store/promo-short.mp4` | The same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok. |
+
+The captions are drafts for the owner's review.
