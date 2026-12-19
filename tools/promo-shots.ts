@@ -147,13 +147,25 @@ export async function takeShots(): Promise<Shots> {
     await popupPage.waitForTimeout(500);
     const popup = await popupPage.locator("body").screenshot();
 
-    await setSettings(worker, { pausedSites: ["oldforum.example"] });
+    await worker.evaluate(
+      async (details) => chrome.storage.local.set({ savedDetails: details }),
+      { emails: [DEMO_EMAIL], phones: ["+15551234567"] },
+    );
     const settingsPage = await context.newPage();
-    await settingsPage.setViewportSize({ width: 900, height: 760 });
+    await settingsPage.setViewportSize({ width: 900, height: 1400 });
     await settingsPage.goto(`chrome-extension://${extensionId}/settings.html`);
     await settingsPage.waitForTimeout(300);
-    const settings = await settingsPage.screenshot();
-    await setSettings(worker, { pausedSites: [] });
+    const top = await settingsPage.locator("#your-details").boundingBox();
+    const bottom = await settingsPage.locator("#phone-list").boundingBox();
+    const settings = await settingsPage.screenshot({
+      clip: {
+        x: 0,
+        y: (top?.y ?? 0) + 4,
+        width: 900,
+        height: (bottom?.y ?? 0) + (bottom?.height ?? 0) - (top?.y ?? 0) + 80,
+      },
+    });
+    await worker.evaluate(async () => chrome.storage.local.remove("savedDetails"));
 
     const welcomePage = await context.newPage();
     await welcomePage.setViewportSize({ width: 1000, height: 640 });

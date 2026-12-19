@@ -20,6 +20,11 @@ quiet change, made on your device.
   you submit.
 - Press Submit, Enter or a sending button, and the form's hold lifts: the site works as usual.
   Close the tab instead, and what you typed never left.
+- Save your email addresses and phone numbers in Settings, and they are held from trackers on
+  every page, even when a site already knows them and you type nothing, which is how ad platforms'
+  "advanced matching" works. Sign-in and payment services (Google, Microsoft and Apple accounts,
+  Auth0, Okta, Stripe, PayPal and others) and the site itself always get them. Other sites get
+  them too, and the popup notes it.
 - A small note on the page the first time it holds something ("Not sent yet: your email address
   was kept from LiveRamp."), which you can turn off.
 - The toolbar popup says what it held on this page and from whom, pauses the current site, turns
@@ -37,6 +42,7 @@ don't type on.
 | `src/content-script.ts` | Isolated world, every frame. Watches trusted typing and submits, sends each field's value to the service worker. |
 | `src/background.ts` | Keeps each tab's typed values in session memory and turns them into `declarativeNetRequest` session rules for that tab: one per address form of each value, plus rules pausing recorders. Lifts a form's rules on submit; forgets a tab when it closes or navigates. |
 | `src/page/guard.ts` | Main world, registered with `chrome.scripting` so settings can't be forged by the page. Wraps `fetch`, XHR, `sendBeacon`, WebSocket and `src` setters to stop sends whose bodies carry what you typed, which network rules can't see. |
+| `src/core/saved-details.ts`, `savedDetailRules` | Saved details become Chrome network rules for every tab: a hold from listed trackers, and a lower-priority allow rule that only notes sends to other sites for the popup. Saved details are never given to the page. |
 | `src/core/` | Pure rules: disguises, hashes, tracker list, which send to hold, the popup's words. No `chrome`, no DOM. |
 
 ## Build and try it

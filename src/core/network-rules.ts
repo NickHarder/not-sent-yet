@@ -5,27 +5,42 @@
  * objects so they are tested without Chrome; the service worker adds and removes them.
  */
 import { addressFormsOf, type DetailKind, type DisguiseHow } from "./disguises.ts";
-import { allTrackerDomains, sessionRecorders } from "./trackers.ts";
+import { type SavedDetails, savedAddressForms } from "./saved-details.ts";
+import type { Settings } from "./settings.ts";
+import { allTrackerDomains, SIGN_IN_AND_PAYMENT_DOMAINS, sessionRecorders } from "./trackers.ts";
 
 /** A rule, in the shape `chrome.declarativeNetRequest.updateSessionRules` takes. */
 export interface NetworkRule {
   readonly id: number;
   readonly priority: number;
-  readonly action: { readonly type: "block" };
+  readonly action: { readonly type: "block" | "allow" };
   readonly condition: {
     readonly urlFilter?: string;
     readonly requestDomains?: readonly string[];
+    readonly excludedRequestDomains?: readonly string[];
+    readonly excludedInitiatorDomains?: readonly string[];
     readonly domainType?: "firstParty" | "thirdParty";
-    readonly tabIds: readonly number[];
+    readonly tabIds?: readonly number[];
     readonly resourceTypes: readonly string[];
   };
 }
+
+/**
+ * Every rule that holds a send has this priority. A rule that only notes a send has a lower one,
+ * so it never stands in the way of a hold.
+ */
+export const HOLD_PRIORITY = 2;
+
+/** The priority of a rule that lets a send through and only notes it for the popup. */
+export const NOTE_PRIORITY = 1;
 
 /** What a rule stands for, kept beside it so the popup can name what it held. */
 export interface RuleMeaning {
   readonly kind: DetailKind | "typing";
   readonly how: DisguiseHow;
   readonly company: string;
+  /** True for a rule that let a saved detail through to a site that isn't a known tracker. */
+  readonly isNoted?: boolean;
 }
 
 /** Every request type except the page itself: a typed value is never held from a navigation. */
@@ -66,7 +81,7 @@ export function valueRules(
   return addressFormsOf(value, kind).map((form, index) => ({
     rule: {
       id: firstId + index,
-      priority: 1,
+      priority: HOLD_PRIORITY,
       action: { type: "block" },
       condition: {
         urlFilter: form.text,
@@ -88,7 +103,7 @@ export function recorderRules(
   return sessionRecorders().map((recorder, index) => ({
     rule: {
       id: firstId + index,
-      priority: 1,
+      priority: HOLD_PRIORITY,
       action: { type: "block" },
       condition: {
         requestDomains: recorder.domains,
@@ -99,4 +114,68 @@ export function recorderRules(
     },
     meaning: { kind: "typing", how: "as typed", company: recorder.company },
   }));
+}
+
+/**
+ * Rules for every tab that hold saved details: each address form of each detail is held from
+ * listed trackers (from every other site in stricter mode) and, outside stricter mode, noted when
+ * it goes to any other site. Sign-in and payment services are left out of both, and so are pages
+ * from paused sites. None when switched off. Ids start at `firstId`.
+ */
+export function savedDetailRules(
+  firstId: number,
+  details: SavedDetails,
+  settings: Settings,
+): { rule: NetworkRule; meaning: RuleMeaning }[] {
+  if (!settings.isOn) {
+    return [];
+  }
+  const pausedSites =
+    settings.pausedSites.length > 0 ? { excludedInitiatorDomains: settings.pausedSites } : {};
+  const forms = [
+    ...details.emails.flatMap((email) =>
+      savedAddressForms(email, "email").map((form) => ({ form, kind: "email" as const })),
+    ),
+    ...details.phones.flatMap((phone) =>
+      savedAddressForms(phone, "phone").map((form) => ({ form, kind: "phone" as const })),
+    ),
+  ];
+  const made: { rule: NetworkRule; meaning: RuleMeaning }[] = [];
+  let id = firstId;
+  for (const { form, kind } of forms) {
+    made.push({
+      rule: {
+        id: id++,
+        priority: HOLD_PRIORITY,
+        action: { type: "block" },
+        condition: {
+          urlFilter: form.text,
+          ...(settings.isStrict ? {} : { requestDomains: TRACKER_DOMAINS }),
+          excludedRequestDomains: SIGN_IN_AND_PAYMENT_DOMAINS,
+          ...pausedSites,
+          domainType: "thirdParty",
+          resourceTypes: EVERY_SUBRESOURCE,
+        },
+      },
+      meaning: { kind, how: form.how, company: settings.isStrict ? "Another site" : "A tracker" },
+    });
+    if (!settings.isStrict) {
+      made.push({
+        rule: {
+          id: id++,
+          priority: NOTE_PRIORITY,
+          action: { type: "allow" },
+          condition: {
+            urlFilter: form.text,
+            excludedRequestDomains: [...SIGN_IN_AND_PAYMENT_DOMAINS, ...TRACKER_DOMAINS],
+            ...pausedSites,
+            domainType: "thirdParty",
+            resourceTypes: EVERY_SUBRESOURCE,
+          },
+        },
+        meaning: { kind, how: form.how, company: "Another site", isNoted: true },
+      });
+    }
+  }
+  return made;
 }

@@ -117,6 +117,40 @@ ul.paused li {
   align-items: center;
   padding: 0.4rem 0;
 }
+/* The forms that add a saved detail. */
+.add-detail {
+  margin-top: 1rem;
+}
+.add-detail label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+.add-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.add-row input {
+  flex: 1;
+  font: inherit;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--muted);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--ink);
+}
+.add-row input:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.add-row input[aria-invalid="true"] {
+  border-color: var(--accent);
+  border-width: 2px;
+}
+.small {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
 .example {
   padding: 0.75rem 1rem;
   background: var(--card, #ffffff);

@@ -92,3 +92,18 @@ export function tabSubline(count: number, isPaused: boolean, isOn: boolean): str
 export function totalWords(total: number): string {
   return total === 0 ? "Nothing held yet." : `${sends(total)} held since you added it.`;
 }
+
+/**
+ * The popup's line when saved details went to a site that isn't a known tracker and were let
+ * through: "Not held: your saved email address went to a site that isn't a known tracker, 3 times."
+ */
+export function notedWords(kinds: readonly (DetailKind | "typing")[], count: number): string {
+  if (count === 0 || kinds.length === 0) {
+    return "";
+  }
+  const names = [...new Set(kinds)].map(detailName);
+  const what =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const times = count === 1 ? "" : `, ${count.toLocaleString("en-US")} times`;
+  return `Not held: your saved ${what} went to a site that isn’t a known tracker${times}. To hold it there too, turn on Hold from every other site.`;
+}

@@ -37,6 +37,31 @@
         <button type="button" role="switch" aria-checked="true" aria-labelledby="note-label" id="note-switch">On</button>
       </div>
 
+      <h2 id="your-details">Your details</h2>
+      <p class="lead">
+        Save your email address or phone number, and it is held from trackers on every page, even
+        when a site already knows it and you don’t type it. Sign-in and payment services still get
+        it.
+      </p>
+      <form class="add-detail" id="email-form" novalidate>
+        <label for="email-input">Email address</label>
+        <div class="add-row">
+          <input id="email-input" type="email" autocomplete="email" spellcheck="false" aria-describedby="details-said" />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <ul class="paused" id="email-list" aria-label="Saved email addresses"></ul>
+      <form class="add-detail" id="phone-form" novalidate>
+        <label for="phone-input">Phone number</label>
+        <div class="add-row">
+          <input id="phone-input" type="tel" autocomplete="tel" aria-describedby="details-said" />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <ul class="paused" id="phone-list" aria-label="Saved phone numbers"></ul>
+      <p class="small">Kept in this browser only, never synced or sent anywhere. Up to 5 email addresses and 3 phone numbers.</p>
+      <p role="status" id="details-said"></p>
+
       <h2>Paused sites</h2>
       <p id="no-paused" class="lead">No sites are paused. Pause one from the popup.</p>
       <ul class="paused" id="paused-list"></ul>

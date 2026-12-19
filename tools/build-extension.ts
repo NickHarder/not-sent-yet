@@ -1,6 +1,6 @@
 /**
  * Build the extension into `dist/`, the folder Chrome loads unpacked and the end-to-end test runs:
- * the manifest; the content script, the two page guards, the popup, the settings page and the
+ * the manifest; the content script, the two page guards, the popup, the settings and welcome pages and the
  * service worker each bundled into one classic script (a content script cannot import); the
  * welcome, settings and privacy pages
  * with their stylesheet, and the icons' PNGs (`tools/make-icons.ts` draws them).
@@ -49,6 +49,7 @@ async function main(): Promise<void> {
   await bundleScript("popup.ts", "popup.js");
   await bundleScript("background.ts", "background.js");
   await bundleScript("settings.ts", "settings.js");
+  await bundleScript("welcome.ts", "welcome.js");
   await bundleScript("page/page-guard.ts", "page-guard.js");
   await bundleScript("page/page-guard-strict.ts", "page-guard-strict.js");
   cpSync(join(SOURCE_FOLDER, "icons"), join(BUILT_EXTENSION_FOLDER, "icons"), {

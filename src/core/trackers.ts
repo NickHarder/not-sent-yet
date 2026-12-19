@@ -253,3 +253,39 @@ export function allTrackerDomains(): string[] {
 export function sessionRecorders(): Tracker[] {
   return TRACKERS.filter((tracker) => tracker.kind === "session recorder");
 }
+
+/**
+ * Sign-in and payment services, which may need a person's email address or phone number to work
+ * (a sign-in hint, a receipt): saved details are never held from them, nor flagged.
+ */
+export const SIGN_IN_AND_PAYMENT_DOMAINS: readonly string[] = [
+  "accounts.google.com",
+  "identitytoolkit.googleapis.com",
+  "securetoken.googleapis.com",
+  "firebaseapp.com",
+  "login.microsoftonline.com",
+  "login.microsoft.com",
+  "login.live.com",
+  "appleid.apple.com",
+  "idmsa.apple.com",
+  "login.yahoo.com",
+  "github.com",
+  "auth0.com",
+  "okta.com",
+  "oktapreview.com",
+  "onelogin.com",
+  "amazoncognito.com",
+  "clerk.com",
+  "clerk.accounts.dev",
+  "stytch.com",
+  "workos.com",
+  "stripe.com",
+  "stripe.network",
+  "paypal.com",
+  "braintreegateway.com",
+  "braintree-api.com",
+  "adyen.com",
+  "adyenpayments.com",
+  "shop.app",
+  "accounts.shopify.com",
+];

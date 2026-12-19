@@ -126,6 +126,14 @@
       #reload-row {
         margin-top: 10px;
       }
+      .noted {
+        margin-top: 10px;
+        padding-left: 8px;
+        border-left: 3px solid var(--accent);
+      }
+      p a.invite {
+        color: var(--accent);
+      }
       footer {
         display: flex;
         flex-wrap: wrap;
@@ -153,6 +161,7 @@
         <h2 id="headline">Held on this page</h2>
         <p id="subline" class="muted"></p>
         <ul id="held-list"></ul>
+        <p id="noted" class="noted" hidden></p>
       </section>
       <section id="site-section">
         <div class="row">
@@ -170,6 +179,7 @@
       </section>
       <section>
         <p id="total" class="muted"></p>
+        <p id="add-details" hidden><a class="invite" href="settings.html#your-details" target="_blank" rel="noopener">Add your email to hold it on every page</a></p>
       </section>
     </main>
     <footer>

@@ -81,3 +81,30 @@ export function demoPage(): string {
   };
 </script></body></html>`;
 }
+
+/** The made-up shop's account page, where the person is signed in and types nothing. */
+export const ACCOUNT_ADDRESS = "https://shop.example/account";
+
+/** Where the account page sends the signed-in email, as hex SHA-256 or plain, by name. */
+export const ACCOUNT_SENDS = {
+  adPixel: "https://www.facebook.com/tr?id=1&ev=PageView&ud%5Bem%5D=",
+  signIn: "https://accounts.google.com/gsi/status?login_hint=",
+  ownSite: "https://shop.example/api/profile?em=",
+  unlisted: "https://cdn.unlisted-example.net/p?em=",
+} as const;
+
+/**
+ * The account page: on load, it sends the signed-in email's SHA-256 to an ad pixel and to an
+ * unlisted site by image address, and the plain email to Google's sign-in service and to its own
+ * site, the way a signed-in page does. Nothing is typed.
+ */
+export function accountPage(email: string, emailSha256: string): string {
+  const pixel = (address: string) => `<img alt="" width="1" height="1" src="${address}">`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Your account</title></head>
+<body><h1>Your account</h1><p>Signed in.</p>
+${pixel(ACCOUNT_SENDS.adPixel + emailSha256)}
+${pixel(ACCOUNT_SENDS.signIn + encodeURIComponent(email))}
+${pixel(ACCOUNT_SENDS.ownSite + encodeURIComponent(email))}
+${pixel(ACCOUNT_SENDS.unlisted + emailSha256)}
+</body></html>`;
+}

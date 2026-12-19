@@ -51,9 +51,9 @@ describe("popup", () => {
 
   it("merges the guard's holds with matched network rules, newest first, ignoring older pages", () => {
     const entries = heldEntries(state, [
-      { ruleId: 9, timeStamp: NOON + 1000 },
-      { ruleId: 9, timeStamp: NOON - 120_000 },
-      { ruleId: 77, timeStamp: NOON + 2000 },
+      { ruleId: 9, rulesetId: "_session", timeStamp: NOON + 1000 },
+      { ruleId: 9, rulesetId: "_session", timeStamp: NOON - 120_000 },
+      { ruleId: 77, rulesetId: "_session", timeStamp: NOON + 2000 },
     ]);
     expect(entries.map((entry) => entry.company)).toEqual(["Hotjar", "LiveRamp"]);
   });

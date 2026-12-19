@@ -10,7 +10,10 @@ manifest changes.
 - `src/core/` is pure: no `chrome`, no DOM, no network.
 - Typed values live only in `chrome.storage.session` and memory, never in `chrome.storage.local`,
   never in a log, never in the held list (which keeps the kind of detail, not the value). The e2e
-  test checks this; keep it.
+  test checks this; keep it. Saved details (the emails and phone numbers a person adds in
+  Settings) are the one exception: kept in `chrome.storage.local` under `savedDetails` only, never
+  synced, never given to the page's own world, and only ever held from trackers (sign-in and
+  payment services in `SIGN_IN_AND_PAYMENT_DOMAINS` are always let through).
 - The page is hostile: the main-world guard keeps the original functions it needs, reports only
   through a validated event, and gets its settings from which bundle is registered, never from a
   message the page could send.

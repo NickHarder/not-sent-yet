@@ -9,14 +9,16 @@
  * live only inside the rules, which Chrome keeps in memory and clears on restart.
  */
 
-import { tabStateKey } from "./background-keys.ts";
+import { SAVED_MEANINGS_KEY, tabStateKey } from "./background-keys.ts";
 import type { DetailKind } from "./core/disguises.ts";
 import {
   type NetworkRule,
   type RuleMeaning,
   recorderRules,
+  savedDetailRules,
   valueRules,
 } from "./core/network-rules.ts";
+import { SAVED_DETAILS_KEY, type SavedDetails, savedDetailsFrom } from "./core/saved-details.ts";
 import {
   DEFAULT_SETTINGS,
   SETTINGS_KEY,
@@ -287,9 +289,35 @@ async function registerGuard(settings: Settings): Promise<void> {
   ]);
 }
 
-/** Apply the settings: the guard's registration, and the icon. */
+/**
+ * Replace the rules for saved details, which apply to every tab, with ones for these details and
+ * settings, and keep what each stands for so the popup can name it.
+ */
+async function applySavedDetails(details: SavedDetails, settings: Settings): Promise<void> {
+  const made = savedDetailRules(1, details, settings);
+  const existing = await chrome.declarativeNetRequest.getDynamicRules();
+  try {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: existing.map((rule) => rule.id),
+      addRules: made.map((item) => item.rule) as chrome.declarativeNetRequest.Rule[],
+    });
+  } catch (error) {
+    console.warn("Not Sent Yet could not update the rules for your saved details:", error);
+  }
+  const meanings = Object.fromEntries(made.map((item) => [String(item.rule.id), item.meaning]));
+  await chrome.storage.local.set({ [SAVED_MEANINGS_KEY]: meanings });
+}
+
+/** Read the saved details. */
+async function readSavedDetails(): Promise<SavedDetails> {
+  const stored = await chrome.storage.local.get(SAVED_DETAILS_KEY);
+  return savedDetailsFrom(stored[SAVED_DETAILS_KEY]);
+}
+
+/** Apply the settings: the guard's registration, the saved details' rules, and the icon. */
 async function applySettings(settings: Settings): Promise<void> {
   await registerGuard(settings);
+  await applySavedDetails(await readSavedDetails(), settings);
   await showIconState(settings.isOn);
 }
 
@@ -330,8 +358,18 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && SETTINGS_KEY in changes) {
+  if (areaName !== "local") {
+    return;
+  }
+  if (SETTINGS_KEY in changes) {
     enqueue(async () => applySettings(settingsFrom(changes[SETTINGS_KEY]?.newValue)));
+  } else if (SAVED_DETAILS_KEY in changes) {
+    enqueue(async () =>
+      applySavedDetails(
+        savedDetailsFrom(changes[SAVED_DETAILS_KEY]?.newValue),
+        await readSettings(),
+      ),
+    );
   }
 });
 

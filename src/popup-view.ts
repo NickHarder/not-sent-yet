@@ -8,6 +8,7 @@ import {
   entryDetailWords,
   entryWhoWords,
   type HeldEntry,
+  notedWords,
   tabHeadline,
   tabSubline,
   totalWords,
@@ -16,8 +17,16 @@ import {
 /** A matched network rule, as `chrome.declarativeNetRequest.getMatchedRules` reports it. */
 export interface MatchedRule {
   readonly ruleId: number;
+  /** "_session" for a tab's typed details, "_dynamic" for saved details. */
+  readonly rulesetId: string;
   readonly timeStamp: number;
 }
+
+/** What each saved-detail rule stands for, by rule id, as the service worker keeps it. */
+export type SavedMeanings = Readonly<Record<string, RuleMeaning>>;
+
+/** The ruleset Chrome reports for rules added with `updateDynamicRules`. */
+export const SAVED_RULESET = "_dynamic";
 
 /** The part of a tab's state the popup reads. */
 export interface TabStateForPopup {
@@ -42,36 +51,74 @@ export interface PopupView {
   readonly totalLine: string;
   /** The tab's site, or null when the tab is not a web page. */
   readonly site: string | null;
+  /** Saved details let through to a site that isn't a known tracker, in words; empty when none. */
+  readonly notedLine: string;
 }
 
 /** Most lines listed; the headline still counts them all. */
 export const MOST_LINES = 8;
 
+/** The meaning of a matched rule, from the tab's rules or the saved details' rules. */
+function meaningOf(
+  match: MatchedRule,
+  state: TabStateForPopup,
+  savedMeanings: SavedMeanings,
+): RuleMeaning | undefined {
+  const meanings = match.rulesetId === SAVED_RULESET ? savedMeanings : state.meanings;
+  return meanings[String(match.ruleId)];
+}
+
+/** Matched rules of this page, with their meanings. */
+function pageMatches(
+  state: TabStateForPopup,
+  matched: readonly MatchedRule[],
+  savedMeanings: SavedMeanings,
+): { match: MatchedRule; meaning: RuleMeaning }[] {
+  return matched
+    .filter((match) => match.timeStamp >= state.startedAt)
+    .flatMap((match) => {
+      const meaning = meaningOf(match, state, savedMeanings);
+      return meaning === undefined ? [] : [{ match, meaning }];
+    });
+}
+
 /** The held sends of a tab, the guard's and the network rules', newest first. */
 export function heldEntries(
   state: TabStateForPopup | null,
   matched: readonly MatchedRule[],
+  savedMeanings: SavedMeanings = {},
 ): HeldEntry[] {
   if (state === null) {
     return [];
   }
-  const fromRules: HeldEntry[] = matched
-    .filter((match) => match.timeStamp >= state.startedAt)
-    .flatMap((match) => {
-      const meaning = state.meanings[String(match.ruleId)];
-      return meaning === undefined
-        ? []
-        : [
-            {
-              kind: meaning.kind,
-              how: meaning.how,
-              company: meaning.company,
-              site: "",
-              at: match.timeStamp,
-            },
-          ];
-    });
+  const fromRules: HeldEntry[] = pageMatches(state, matched, savedMeanings)
+    .filter(({ meaning }) => meaning.isNoted !== true)
+    .map(({ match, meaning }) => ({
+      kind: meaning.kind,
+      how: meaning.how,
+      company: meaning.company,
+      site: "",
+      at: match.timeStamp,
+    }));
   return [...state.held, ...fromRules].sort((first, second) => second.at - first.at);
+}
+
+/** The popup's line about saved details let through on this page; empty when none were. */
+export function notedLineOf(
+  state: TabStateForPopup | null,
+  matched: readonly MatchedRule[],
+  savedMeanings: SavedMeanings,
+): string {
+  if (state === null) {
+    return "";
+  }
+  const noted = pageMatches(state, matched, savedMeanings).filter(
+    ({ meaning }) => meaning.isNoted === true,
+  );
+  return notedWords(
+    noted.map(({ meaning }) => meaning.kind),
+    noted.length,
+  );
 }
 
 /**
@@ -106,6 +153,7 @@ export function popupView(options: {
   readonly address: string | null;
   readonly state: TabStateForPopup | null;
   readonly matched: readonly MatchedRule[];
+  readonly savedMeanings?: SavedMeanings;
   readonly isOn: boolean;
   readonly isPaused: boolean;
   readonly total: number;
@@ -120,12 +168,14 @@ export function popupView(options: {
       site = null;
     }
   }
-  const entries = site === null ? [] : heldEntries(options.state, options.matched);
+  const savedMeanings = options.savedMeanings ?? {};
+  const entries = site === null ? [] : heldEntries(options.state, options.matched, savedMeanings);
   return {
     site,
     headline: tabHeadline(site, entries.length),
     subline: site === null ? "" : tabSubline(entries.length, options.isPaused, options.isOn),
     lines: linesOf(entries, options.locale).slice(0, MOST_LINES),
     totalLine: totalWords(options.total),
+    notedLine: site === null ? "" : notedLineOf(options.state, options.matched, savedMeanings),
   };
 }

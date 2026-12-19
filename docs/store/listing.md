@@ -21,6 +21,8 @@ Security) found it on 2,950 of them, and passwords on 52. Not Sent Yet holds tho
 - Pauses session recorders on the page while a form has typing you haven't sent.
 - Lets everything go the moment you press Submit, so the site works as usual. Close the tab
   instead, and it never left.
+- Save your email or phone number to hold it on every page, even where you're signed in and
+  type nothing. Sign-in and payment services, and the site itself, still get it.
 - Shows what it held and from whom, in a short note on the page and in the toolbar popup.
 - Pause any site in one click, or hold from every other site too with the stricter mode.
 
@@ -43,12 +45,15 @@ submits the form.
   fields a person types in, and keeps those values in the browser's session memory.
 - **declarativeNetRequest**: adds rules for the current tab only, while a form has unsent typing,
   that block requests carrying what was typed to trackers, and that pause session recorders. The
-  rules are removed when the form is submitted or the tab is closed.
+  rules are removed when the form is submitted or the tab is closed. For email addresses and
+  phone numbers the person saves, it adds rules for every tab that block requests carrying them to
+  trackers, and note (without blocking) requests carrying them to other sites, to show in the popup.
 - **scripting**: registers the small script that runs in the page itself to stop sends whose
   bodies carry what was typed (fetch, beacons, WebSockets), which network rules can't see; and
   unregisters it on sites the person pauses.
-- **storage**: keeps the settings (on or off, paused sites, stricter mode, page note) and the count
-  of sends held, in local storage; and each tab's typing and holds in session storage, cleared when
+- **storage**: keeps the settings (on or off, paused sites, stricter mode, page note), the email
+  addresses and phone numbers the person chooses to save, and the count of sends held, in local
+  storage on the device, never synced; and each tab's typing and holds in session storage, cleared when
   the tab closes or the browser quits.
 - **activeTab**: lets the toolbar popup read which of its rules matched on the current tab, to say
   what it held there.
@@ -61,7 +66,9 @@ No. Every script and the tracker list are in the package.
 
 - Handles "Personally identifiable information" and "Authentication information" only in the sense
   that it reads what the person types into forms, in the browser, to hold it back from trackers. It
-  never stores it beyond the tab's session, and never transmits it. Nothing is collected.
+  never stores it beyond the tab's session, and never transmits it. Email addresses and phone
+  numbers the person saves on purpose are kept in local storage on the device only, never
+  transmitted. Nothing is collected.
 - Certify: not sold to third parties; not used or transferred for purposes unrelated to the single
   purpose; not used for creditworthiness or lending.
 
@@ -82,7 +89,7 @@ and `node tools/make-promo-videos.ts` after `npm run build`:
 | `store/images/screenshot-1-effect.png` | "Type freely. Send when you mean it." The shop's sign-up form with the page note. |
 | `store/images/screenshot-2-before-after.png` | "Stop the sends before Submit." What each tracker received without and with Not Sent Yet, from a real run. |
 | `store/images/screenshot-3-popup.png` | "See what it held, and from whom." The popup listing what it held and from whom. |
-| `store/images/screenshot-4-control.png` | "Pause any site in one click." The settings page. |
+| `store/images/screenshot-4-control.png` | "Hold your email on every page." The settings page's "Your details", with a saved email and phone number, masked. |
 | `store/images/screenshot-5-privacy.png` | "Nothing leaves your browser." The welcome page. |
 | `store/images/promo-tile-440x280.png` | Small promo tile: icon and name, full bleed in ochre. |
 | `store/images/marquee-tile-1400x560.png` | Marquee tile, in ochre: icon, name, "An extension by Nick Harder" and the popup. |

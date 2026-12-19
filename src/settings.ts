@@ -1,6 +1,6 @@
 /**
- * The settings page: the main switch, stricter mode, the page note, the paused sites with a way
- * to resume each, and the lifetime count with a way to forget it.
+ * The settings page: the main switch, stricter mode, the page note, your saved details, the
+ * paused sites with a way to resume each, and the lifetime count with a way to forget it.
  */
 import {
   SETTINGS_KEY,
@@ -11,6 +11,7 @@ import {
   withSitePaused,
 } from "./core/settings.ts";
 import { totalWords } from "./core/wording.ts";
+import { startDetailsForm } from "./details-form.ts";
 
 /** Thrown when the page lacks an element its script draws into. */
 class SettingsElementMissingError extends Error {
@@ -91,3 +92,4 @@ forgetButton.addEventListener("click", () => {
 });
 
 void draw();
+startDetailsForm(["email", "phone"]);

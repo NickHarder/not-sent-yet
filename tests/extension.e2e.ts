@@ -4,6 +4,7 @@
  * them recorded. Typing holds the sends that carry what was typed, in both layers; Subscribe
  * releases them; the page's own site always gets its request; pausing the site lets everything go.
  */
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -12,13 +13,24 @@ import { join } from "node:path";
 import { type BrowserContext, chromium, type Page, type Worker } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { DEMO_ADDRESS, demoPage, TRACKER_ADDRESSES } from "./demo-page.ts";
+import {
+  ACCOUNT_ADDRESS,
+  ACCOUNT_SENDS,
+  accountPage,
+  DEMO_ADDRESS,
+  demoPage,
+  TRACKER_ADDRESSES,
+} from "./demo-page.ts";
 
 /** The built extension. */
 const BUILT_EXTENSION_FOLDER = join(import.meta.dirname, "..", "dist");
 
 /** The email typed in every test. */
 const EMAIL = "jane.doe@example.com";
+
+/** The email saved under "Your details", and its SHA-256 as ad platforms send it. */
+const SAVED_EMAIL = "sam.lee@example.com";
+const SAVED_EMAIL_SHA256 = createHash("sha256").update(SAVED_EMAIL).digest("hex");
 
 /** Every request that reached a made-up tracker or the page's own API: its address and body. */
 let arrived: { address: string; body: string }[] = [];
@@ -41,6 +53,13 @@ beforeAll(async () => {
     const address = request.url();
     if (address === DEMO_ADDRESS) {
       await route.fulfill({ contentType: "text/html", body: demoPage() });
+      return;
+    }
+    if (address === ACCOUNT_ADDRESS) {
+      await route.fulfill({
+        contentType: "text/html",
+        body: accountPage(SAVED_EMAIL, SAVED_EMAIL_SHA256),
+      });
       return;
     }
     if (address.startsWith("chrome-extension:")) {
@@ -218,6 +237,48 @@ const AXE_SOURCE = readFileSync(
   createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
   "utf8",
 );
+
+describe("Not Sent Yet's saved details, end to end", () => {
+  it("holds a saved email from trackers on a page where nothing is typed, and nowhere else", async () => {
+    const extensionId = new URL(worker.url()).host;
+    const settingsPage = await context.newPage();
+    await settingsPage.goto(`chrome-extension://${extensionId}/settings.html`);
+    await settingsPage.locator("#email-input").fill("not an email");
+    await settingsPage.locator("#email-form button").click();
+    await expect
+      .poll(() => settingsPage.locator("#details-said").textContent())
+      .toBe("That doesn’t look like an email address.");
+    await settingsPage.locator("#email-input").fill(` ${SAVED_EMAIL.toUpperCase()} `);
+    await settingsPage.locator("#email-form button").click();
+    await expect
+      .poll(() => settingsPage.locator("#email-list li span").textContent())
+      .toBe("s•••@example.com");
+    await settingsPage.waitForTimeout(500);
+
+    const page = await context.newPage();
+    await page.goto(ACCOUNT_ADDRESS);
+    await page.waitForTimeout(800);
+    expect(arrivedAt(ACCOUNT_SENDS.adPixel)).toEqual([]);
+    expect(arrivedAt(ACCOUNT_SENDS.signIn)).toHaveLength(1);
+    expect(arrivedAt(ACCOUNT_SENDS.ownSite)).toHaveLength(1);
+    expect(arrivedAt(ACCOUNT_SENDS.unlisted)).toHaveLength(1);
+
+    const kept = await worker.evaluate(async () =>
+      JSON.stringify(await chrome.storage.local.get()),
+    );
+    expect(kept).not.toContain(SAVED_EMAIL_SHA256);
+    expect(kept.match(/sam\.lee@example\.com/g)).toHaveLength(1);
+
+    await settingsPage.getByRole("button", { name: /Remove the email address/ }).click();
+    await settingsPage.waitForTimeout(500);
+    arrived = [];
+    await page.reload();
+    await page.waitForTimeout(800);
+    expect(arrivedAt(ACCOUNT_SENDS.adPixel)).toHaveLength(1);
+    await page.close();
+    await settingsPage.close();
+  });
+});
 
 describe("Not Sent Yet's pages, for accessibility", () => {
   it.each(["popup.html", "settings.html", "welcome.html", "privacy.html"])(

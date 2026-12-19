@@ -147,8 +147,8 @@ async function main(): Promise<void> {
     writeStoreImage(
       "screenshot-4-control.png",
       await screenshot(
-        "Pause any site in one click.",
-        "Or hold typing from every other site, not only trackers.",
+        "Hold your email on every page.",
+        "Even when a site already knows it. Sign-in and checkout still get it.",
         cardPicture(dataAddressOf(shots.settings), 900, pictureAreaHeightInPixels.withSubline),
       ),
     );

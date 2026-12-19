@@ -32,6 +32,23 @@
       <p class="example">Not sent yet: your email address was kept from LiveRamp.</p>
       <p>Click the icon for the list, by detail and company.</p>
 
+      <h2>Hold your email on every page (optional)</h2>
+      <p>
+        Once you’re signed in, a site already has your email, and some send it to ad companies on
+        every page, scrambled into a code. Add it here and Not Sent Yet holds it from them too.
+        Sign-in and payment services still get it. You can change this in
+        <a href="settings.html#your-details">Settings</a>.
+      </p>
+      <form class="add-detail" id="email-form" novalidate>
+        <label for="email-input">Email address</label>
+        <div class="add-row">
+          <input id="email-input" type="email" autocomplete="email" spellcheck="false" aria-describedby="details-said" />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <ul class="paused" id="email-list" aria-label="Saved email addresses"></ul>
+      <p role="status" id="details-said"></p>
+
       <h2>If a site misbehaves</h2>
       <p>
         Click the icon and switch <strong>Hold on this site</strong> off, then reload. You can turn
@@ -48,12 +65,13 @@
       <h2>Your privacy</h2>
       <p>
         Nothing leaves your browser. What you type is held in the tab's memory only and is never
-        saved. <a href="privacy.html">Read the privacy page.</a>
+        saved. An email you add here is kept in this browser only. <a href="privacy.html">Read the privacy page.</a>
       </p>
       <p>
         Something not right?
         <a href="https://nickharder.github.io/plot-armor-site/support.html#not-sent-yet">Report a problem</a>.
       </p>
     </main>
+    <script src="welcome.js"></script>
   </body>
 </html>

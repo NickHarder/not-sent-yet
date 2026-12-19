@@ -3,7 +3,8 @@
  * stricter mode, and the lifetime count. What it says comes from `popup-view.ts`.
  */
 
-import { tabStateKey } from "./background-keys.ts";
+import { SAVED_MEANINGS_KEY, tabStateKey } from "./background-keys.ts";
+import { SAVED_DETAILS_KEY, savedDetailsFrom } from "./core/saved-details.ts";
 import {
   SETTINGS_KEY,
   type Settings,
@@ -13,7 +14,12 @@ import {
   withSitePaused,
 } from "./core/settings.ts";
 import { isInSite } from "./core/sites.ts";
-import { type MatchedRule, popupView, type TabStateForPopup } from "./popup-view.ts";
+import {
+  type MatchedRule,
+  popupView,
+  type SavedMeanings,
+  type TabStateForPopup,
+} from "./popup-view.ts";
 
 /** Thrown when the popup's page lacks an element its script draws into. */
 class PopupElementMissingError extends Error {
@@ -43,6 +49,8 @@ const strictSwitch = popupElement("strict-switch", HTMLButtonElement);
 const reloadRow = popupElement("reload-row", HTMLDivElement);
 const reloadButton = popupElement("reload", HTMLButtonElement);
 const totalLine = popupElement("total", HTMLParagraphElement);
+const notedLine = popupElement("noted", HTMLParagraphElement);
+const addDetailsLine = popupElement("add-details", HTMLParagraphElement);
 
 /** Show a switch's state in its words and its `aria-checked`. */
 function showSwitch(control: HTMLButtonElement, isOn: boolean): void {
@@ -62,6 +70,7 @@ async function matchedRules(tabId: number): Promise<MatchedRule[]> {
     const result = await chrome.declarativeNetRequest.getMatchedRules({ tabId });
     return result.rulesMatchedInfo.map((info) => ({
       ruleId: info.rule.ruleId,
+      rulesetId: info.rule.rulesetId,
       timeStamp: info.timeStamp,
     }));
   } catch {
@@ -84,11 +93,13 @@ async function saveSettings(settings: Settings): Promise<void> {
 
 /** Read everything and draw the popup. */
 async function draw(): Promise<void> {
-  const [settings, tab, storedTotal] = await Promise.all([
+  const [settings, tab, stored] = await Promise.all([
     readSettings(),
     currentTab(),
-    chrome.storage.local.get(TOTAL_KEY),
+    chrome.storage.local.get([TOTAL_KEY, SAVED_MEANINGS_KEY, SAVED_DETAILS_KEY]),
   ]);
+  const savedMeanings = (stored[SAVED_MEANINGS_KEY] as SavedMeanings | undefined) ?? {};
+  const details = savedDetailsFrom(stored[SAVED_DETAILS_KEY]);
   const tabId = tab?.id;
   let state: TabStateForPopup | null = null;
   let matched: MatchedRule[] = [];
@@ -110,9 +121,10 @@ async function draw(): Promise<void> {
     address,
     state,
     matched,
+    savedMeanings,
     isOn: settings.isOn,
     isPaused,
-    total: totalFrom(storedTotal[TOTAL_KEY]),
+    total: totalFrom(stored[TOTAL_KEY]),
   });
 
   showSwitch(mainSwitch, settings.isOn);
@@ -142,6 +154,9 @@ async function draw(): Promise<void> {
   siteSwitch.disabled = !settings.isOn;
   strictSwitch.disabled = !settings.isOn;
   totalLine.textContent = view.totalLine;
+  notedLine.textContent = view.notedLine;
+  notedLine.hidden = view.notedLine === "";
+  addDetailsLine.hidden = details.emails.length + details.phones.length > 0;
 
   siteSwitch.onclick = () => {
     if (view.site !== null) {
