@@ -22,6 +22,9 @@ const FEWEST_PIXELS = 4;
 /** An element less opaque than this can't be made out. */
 const LEAST_OPACITY = 0.1;
 
+/** A field further aside than this many windows isn't one the person would scroll to. */
+const MOST_WINDOWS_ASIDE = 2;
+
 /** The part two areas share. */
 function shared(one: Area, other: Area): Area {
   return {
@@ -147,12 +150,64 @@ function isCovered(field: Element, area: Area): boolean {
         .some(
           (over) =>
             !labels.some((label) => label.contains(over)) &&
-            !over.contains(field) &&
+            !isPage(over) &&
             isSolid(over) &&
             !isPinned(over),
         );
     }),
   );
+}
+
+/** Whether an element is the page itself, whose background lies under everything. */
+function isPage(element: Element): boolean {
+  return element === document.body || element === document.documentElement;
+}
+
+/** How opaque an element is, by its `opacity` and its `filter`. */
+function opacityOf(style: CSSStyleDeclaration): number {
+  const filtered = /opacity\(([\d.]+)\)/.exec(style.filter)?.[1];
+  return Number(style.opacity) * Number(filtered ?? 1);
+}
+
+/** Whether an `overflow` cuts off what lies outside, with no way for the person to scroll there. */
+function isLocked(overflow: string): boolean {
+  return /hidden|clip/.test(overflow);
+}
+
+/** Whether an area lies before the start of a box that scrolls, or far aside in it. */
+function isOutOfReach(area: Area, scroller: Element, style: CSSStyleDeclaration): boolean {
+  const box = scroller.getBoundingClientRect();
+  const isReversed = style.display.includes("flex") ? style.flexDirection : "";
+  const startsLeft = style.direction !== "rtl" && isReversed !== "row-reverse";
+  const startsOnTop = isReversed !== "column-reverse";
+  return (
+    area.left - box.right > MOST_WINDOWS_ASIDE * innerWidth ||
+    (startsLeft && area.right - box.left + scroller.scrollLeft < FEWEST_PIXELS) ||
+    (startsOnTop && area.bottom - box.top + scroller.scrollTop < FEWEST_PIXELS)
+  );
+}
+
+/** The part of the page the person can get to, in the window's coordinates. */
+function reachablePage(): Area {
+  const page = document.scrollingElement ?? document.documentElement;
+  const { scrollLeft, scrollTop } = page;
+  const ofRoot = getComputedStyle(document.documentElement);
+  // The page takes its scrolling from the body when the root says nothing.
+  const says =
+    ofRoot.overflowX === "visible" && document.body !== null
+      ? getComputedStyle(document.body)
+      : ofRoot;
+  const aside = Math.min(page.scrollWidth - innerWidth, MOST_WINDOWS_ASIDE * innerWidth);
+  const isLeftward = ofRoot.direction === "rtl" || says.direction === "rtl";
+  const across = isLocked(says.overflowX)
+    ? { left: 0, right: innerWidth }
+    : isLeftward
+      ? { left: -aside - scrollLeft, right: innerWidth - scrollLeft }
+      : { left: -scrollLeft, right: innerWidth + aside - scrollLeft };
+  const down = isLocked(says.overflowY)
+    ? { top: 0, bottom: innerHeight }
+    : { top: -scrollTop, bottom: Math.max(page.scrollHeight, innerHeight) - scrollTop };
+  return { ...across, ...down };
 }
 
 /** Whether the person can see a field now, or could by scrolling. */
@@ -170,36 +225,31 @@ export function canBeSeen(field: Element): boolean {
   let isScrolledInto = false;
   for (let element: Element | null = field; element !== null; element = around(element)) {
     const style = getComputedStyle(element);
-    opacity *= Number(style.opacity);
+    opacity *= opacityOf(style);
     const holdsPlaced = style.transform !== "none" || style.filter !== "none";
     const isPlacedElsewhere =
       element !== field &&
       ((placedAs === "absolute" && style.position === "static" && !holdsPlaced) ||
         (placedAs === "fixed" && !holdsPlaced));
     if (!isPlacedElsewhere) {
-      const isPage = element === document.body || element === document.documentElement;
-      if (element !== field && !isPage && style.display !== "inline") {
+      const isBox = !/^(inline|contents)$/.test(style.display);
+      if (element !== field && !isPage(element) && isBox) {
         const box = element.getBoundingClientRect();
-        const scrolls = /auto|scroll/.test(`${style.overflowX} ${style.overflowY}`);
-        if (scrolls) {
-          // It can be scrolled into view, unless it lies before the start.
-          const isBeforeStart =
-            area.right - box.left + element.scrollLeft < FEWEST_PIXELS ||
-            area.bottom - box.top + element.scrollTop < FEWEST_PIXELS;
-          if (isBeforeStart) {
+        const cutsAcross = isLocked(style.overflowX);
+        const cutsDown = isLocked(style.overflowY);
+        area = shared(area, {
+          left: cutsAcross ? box.left : Number.NEGATIVE_INFINITY,
+          right: cutsAcross ? box.right : Number.POSITIVE_INFINITY,
+          top: cutsDown ? box.top : Number.NEGATIVE_INFINITY,
+          bottom: cutsDown ? box.bottom : Number.POSITIVE_INFINITY,
+        });
+        if (/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) {
+          // It can be scrolled into view, unless it lies where scrolling never gets.
+          if (isTiny(area) || isOutOfReach(area, element, style)) {
             return false;
           }
           area = box;
           isScrolledInto = true;
-        } else {
-          const cutsAcross = /hidden|clip/.test(style.overflowX);
-          const cutsDown = /hidden|clip/.test(style.overflowY);
-          area = shared(area, {
-            left: cutsAcross ? box.left : Number.NEGATIVE_INFINITY,
-            right: cutsAcross ? box.right : Number.POSITIVE_INFINITY,
-            top: cutsDown ? box.top : Number.NEGATIVE_INFINITY,
-            bottom: cutsDown ? box.bottom : Number.POSITIVE_INFINITY,
-          });
         }
       }
       if (style.clipPath !== "none" || style.clip !== "auto") {
@@ -214,12 +264,5 @@ export function canBeSeen(field: Element): boolean {
   if (opacity < LEAST_OPACITY) {
     return false;
   }
-  const page = document.scrollingElement ?? document.documentElement;
-  const onPage = shared(area, {
-    left: -page.scrollLeft,
-    top: -page.scrollTop,
-    right: Math.max(page.scrollWidth, innerWidth) - page.scrollLeft,
-    bottom: Math.max(page.scrollHeight, innerHeight) - page.scrollTop,
-  });
-  return !isTiny(onPage) && (isScrolledInto || !isCovered(field, area));
+  return !isTiny(shared(area, reachablePage())) && (isScrolledInto || !isCovered(field, area));
 }

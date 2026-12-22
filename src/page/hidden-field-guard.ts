@@ -44,7 +44,41 @@ export class HiddenFieldGuard {
   constructor(target: Window, listener: HiddenFieldListener) {
     this.#listener = listener;
     target.addEventListener("input", (event) => this.#onInput(event), true);
+    target.addEventListener("autofill", (event) => this.#onAutofill(event), true);
     target.addEventListener("invalid", (event) => this.#onInvalid(event), true);
+  }
+
+  /** What a field that is being filled in holds, when the person can't see it; else null. */
+  #hiddenDetailIn(field: unknown): HiddenDetail | null {
+    if (
+      this.#isDone ||
+      !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+      !this.#listener.isActive()
+    ) {
+      return null;
+    }
+    const root = field.getRootNode() as Document | ShadowRoot;
+    // The one the person started the filling from.
+    if (root.activeElement === field) {
+      return null;
+    }
+    const isBesidePassword = (field.form ?? root).querySelector("input[type='password']") !== null;
+    const detail = hiddenDetailOf(describeField(field), isBesidePassword);
+    return detail === null || canBeSeen(field) ? null : detail;
+  }
+
+  /**
+   * Keep Chrome's `autofill` event from the page when a hidden field is among those about to be
+   * filled in: it carries every value. A page only uses it to get its form ready.
+   */
+  #onAutofill(event: Event): void {
+    const { autofillValues } = event as Event & { autofillValues?: Iterable<{ field: unknown }> };
+    for (const { field } of autofillValues ?? []) {
+      if (this.#hiddenDetailIn(field) !== null) {
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
   }
 
   /** Empty a field that was just filled in, when it can't be seen. */
@@ -53,25 +87,11 @@ export class HiddenFieldGuard {
     if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) {
       return;
     }
-    if (
-      this.#isDone ||
-      !isTrusted(event) ||
-      field.value === "" ||
-      !field.matches(":autofill") ||
-      !this.#listener.isActive()
-    ) {
+    if (!isTrusted(event) || field.value === "" || !field.matches(":autofill")) {
       return;
     }
-    const root = field.getRootNode() as Document | ShadowRoot;
-    // The one the person started the filling from.
-    if (root.activeElement === field) {
-      return;
-    }
-    const detail = hiddenDetailOf(
-      describeField(field),
-      (field.form ?? root).querySelector("input[type='password']") !== null,
-    );
-    if (detail === null || canBeSeen(field)) {
+    const detail = this.#hiddenDetailIn(field);
+    if (detail === null) {
       return;
     }
     this.#emptied.set(field, { value: field.value, detail, wasSeen: false });

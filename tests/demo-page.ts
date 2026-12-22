@@ -88,6 +88,24 @@ export function demoPage(
 </script></body></html>`;
 }
 
+/** The made-up shop's prize draw, whose form hides fields for autofill to fill in. */
+export const HIDING_ADDRESS = "https://shop.example/prize-draw";
+
+/** The prize draw: the demo page's looks, a name and an email to see, a phone and address hidden. */
+export function hidingPage(): string {
+  const hidden = `<div style="opacity:0;height:1px"><input name="phone" autocomplete="tel">
+    <input name="address" autocomplete="street-address"></div>`;
+  return demoPage()
+    .replace(/<script>[\s\S]*<\/script>/, "")
+    .replace("10% off your first order", "Win a year of yarn")
+    .replace(
+      /<label for="email">[\s\S]*autocomplete="new-password">/,
+      `<label for="name">Name</label><input id="name" name="name" autocomplete="name">
+       <label for="email">Email address</label>
+       <input id="email" name="email" type="email" autocomplete="email">${hidden}`,
+    );
+}
+
 /** The made-up shop's account page, where the person is signed in and types nothing. */
 export const ACCOUNT_ADDRESS = "https://shop.example/account";
 

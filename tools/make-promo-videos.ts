@@ -8,7 +8,8 @@
  *   for the listing's YouTube video: an email typed into a sign-up form while lines run from it
  *   to four companies ("They already have your email."); the subtract, which cuts those lines, a
  *   bar like the icon's that stops the next ones, and "Held" on each company ("Type freely. Send
- *   when you mean it."); the page's note; the popup; the end card.
+ *   when you mean it."); a form whose hidden fields Chrome's autofill fills in, and the note as
+ *   they are emptied; the page's note; the popup; the end card.
  * - `promo-video.mp4`: 15 seconds, 1280x720, with music, for X and LinkedIn: the sends, the
  *   subtract, the end card.
  * - `promo-short.mp4`: the same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok.
@@ -95,7 +96,7 @@ const COMPANIES = [
 ] as const;
 
 /** The scenes, in order; a cut plays some of them. */
-const SCENE_NAMES = ["leak", "swap", "note", "control", "close"] as const;
+const SCENE_NAMES = ["leak", "swap", "hidden", "note", "control", "close"] as const;
 type SceneName = (typeof SCENE_NAMES)[number];
 
 /** A cut of the video: when each scene starts and ends, its stage, its size and its file. */
@@ -114,7 +115,24 @@ const TRAILER_CUT: Cut = {
   totalSeconds: 30,
   upright: false,
   scale: 1.5,
-  sceneSeconds: { leak: [0, 5], swap: [5, 13], note: [13, 19], control: [19, 25], close: [25, 30] },
+  sceneSeconds: {
+    leak: [0, 5],
+    swap: [5, 10],
+    hidden: [10, 16],
+    note: [16, 20],
+    control: [20, 25],
+    close: [25, 30],
+  },
+};
+
+/** How long each scene's moments are written for; a cut plays them closer together if it is short. */
+const WRITTEN_SECONDS: Record<SceneName, number> = {
+  leak: 5,
+  swap: 8,
+  hidden: 6,
+  note: 5,
+  control: 6,
+  close: 5,
 };
 
 /** The 15-second cuts: the sends, the subtract, the end card. */
@@ -134,8 +152,11 @@ const UPRIGHT_CUT: Cut = {
   sceneSeconds: SHORT_SCENES,
 };
 
-/** The swap scene's moments, in seconds from its start in the trailer. */
+/** The swap scene's moments, in seconds of the time it is written for. */
 const SWAP_MOMENTS = { subtract: 0.6, after: 1.2, sub: 3, tries: [4.2, 5.8] } as const;
+
+/** The hidden-fields scene's moments: autofill, the cut, the note. */
+const HIDDEN_MOMENTS = { filled: 0.8, subtract: 2.2, note: 3.2, sub: 4 } as const;
 
 /** How long `flownIn` and `slammedIn` take to land, in seconds (`tools/promo-stage.ts`). */
 const FLY_IN_SECONDS = 0.5;
@@ -145,8 +166,7 @@ const SLAM_SECONDS = 0.15;
 function musicPlanOf(cut: Cut): MusicPlan {
   const swap = cut.sceneSeconds.swap ?? [0, 0];
   const close = cut.sceneSeconds.close ?? [cut.totalSeconds, cut.totalSeconds];
-  const trailerSwap = TRAILER_CUT.sceneSeconds.swap ?? [5, 13];
-  const pace = (swap[1] - swap[0]) / (trailerSwap[1] - trailerSwap[0]);
+  const pace = (swap[1] - swap[0]) / WRITTEN_SECONDS.swap;
   const subtractAt = swap[0] + SWAP_MOMENTS.subtract * pace;
   return {
     totalSeconds: cut.totalSeconds,
@@ -352,6 +372,10 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   .typed { white-space: nowrap; overflow: hidden; width: ${TYPED_WIDTH_PIXELS}px; font-family: "Family Inter", sans-serif; }
   .caret { width: 2px; height: 30px; margin-left: 2px; background: #222; }
   .form-button { margin-top: 20px; height: 56px; border-radius: 10px; background: #c0623a; color: #fff; font-size: 22px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .filled { background: #e8f0fe; }
+  .ghost-title { margin: 20px 0 10px; font-size: 18px; font-weight: 600; color: ${familyColors.muted}; }
+  .ghost { display: flex; align-items: center; gap: 16px; height: 56px; margin-bottom: 12px; padding: 0 16px; border: 2px dashed ${familyColors.muted}; border-radius: 10px; font-size: 24px; }
+  .ghost-label { width: 96px; font-size: 20px; color: ${familyColors.muted}; }
   .lines path { fill: none; stroke: ${familyColors.muted}; stroke-width: 4; stroke-dasharray: 100 100; stroke-dashoffset: 100; stroke-linecap: butt; }
   .chip { background: #fff; border-radius: 16px; padding: 12px 20px; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); }
   .chip-name { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; }
@@ -383,7 +407,23 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   ${
     upright
       ? ""
-      : `<div class="scene" id="note">
+      : `<div class="scene" id="hidden">
+    ${caption("hidden-question", "Chrome fills in fields you can\u2019t see.")}
+    ${caption("hidden-answer", "Not Sent Yet empties them.")}
+    <div class="at form" style="left:110px;top:176px;width:470px">
+      <div class="form-title">Win a year of yarn</div>
+      <div class="form-label">Email address</div>
+      <div class="field filled"><span class="hidden-value">${DEMO_EMAIL}</span></div>
+      <div class="ghost-title">Hidden by the page</div>
+      <div class="ghost"><span class="ghost-label">Phone</span><span id="hidden-phone"><span class="ghost-value">(202) 555-0143</span></span></div>
+      <div class="ghost"><span class="ghost-label">Address</span><span id="hidden-address"><span class="ghost-value">1 Main St</span></span></div>
+    </div>
+    ${subtractStrokeHtml("hidden-stroke", BRAND, { left: 130, top: 370, width: 430, height: 180 })}
+    <div class="at window pop" id="hidden-note" style="left:640px;top:250px;width:560px"><img src="${dataAddressOf(shots.hiddenNote, "image/png")}" style="display:block;width:100%" alt=""></div>
+    <div class="at centered sub pop" id="hidden-sub" style="top:600px">Put them back in one click. Sign-in fields are left alone.</div>
+  </div>
+
+  <div class="scene" id="note">
     ${caption("note-caption", "It says what it held.")}
     <div class="at window pop" id="note-page" style="left:${(layout.width - PAGE_WIDTH_PIXELS) / 2}px;top:170px;width:${PAGE_WIDTH_PIXELS}px"><img id="note-picture" src="${dataAddressOf(shots.pageWithNote, "image/png")}" style="display:block;width:100%" alt=""></div>
   </div>
@@ -439,7 +479,7 @@ function lineShown(selector: string): StageAnimation {
   return { selector, keyframes: [{ at: 0, strokeDashoffset: 0 }] };
 }
 
-/** Every animation of a cut. A scene's moments are seconds from its start in the trailer. */
+/** Every animation of a cut. A scene's moments are seconds of the time it is written for. */
 function animationsOf(cut: Cut): StageAnimation[] {
   const animations: StageAnimation[] = [];
   const closeStart = cut.sceneSeconds.close?.[0] ?? cut.totalSeconds;
@@ -448,10 +488,8 @@ function animationsOf(cut: Cut): StageAnimation[] {
     const sceneTimes = cut.sceneSeconds[sceneName];
     if (sceneTimes === undefined) continue;
     const [startSeconds, endSeconds] = sceneTimes;
-    const trailerTimes = TRAILER_CUT.sceneSeconds[sceneName] ?? sceneTimes;
-    // A shorter cut plays a scene's moments closer together, in the same proportions.
-    const pace = (endSeconds - startSeconds) / (trailerTimes[1] - trailerTimes[0]);
-    const at = (trailerOffsetSeconds: number): number => startSeconds + trailerOffsetSeconds * pace;
+    const pace = (endSeconds - startSeconds) / WRITTEN_SECONDS[sceneName];
+    const at = (writtenSeconds: number): number => startSeconds + writtenSeconds * pace;
     animations.push(sceneShown(`#${sceneName}`, startSeconds, endSeconds, cut.totalSeconds));
     if (sceneName === "leak") {
       animations.push(typedAnimation("#leak-typed", at(0.2), at(2)));
@@ -502,6 +540,21 @@ function animationsOf(cut: Cut): StageAnimation[] {
           { at: at(tryAt + 0.9), filter: "brightness(1)" },
         ]),
       });
+    }
+    if (sceneName === "hidden") {
+      const subtractAt = at(HIDDEN_MOMENTS.subtract);
+      animations.push(shownUntil("#hidden-question", startSeconds, subtractAt));
+      for (const selector of [".hidden-value", ".ghost-value"]) {
+        animations.push(shownOnCut(selector, at(HIDDEN_MOMENTS.filled)));
+      }
+      animations.push(
+        ...subtractAnimations("hidden-stroke", subtractAt, ["#hidden-phone", "#hidden-address"]),
+      );
+      animations.push(slammedIn("#hidden-answer", subtractAt + 0.3));
+      animations.push(
+        poppedIn("#hidden-note", at(HIDDEN_MOMENTS.note), "translateY(60px) scale(.94)"),
+      );
+      animations.push(poppedIn("#hidden-sub", at(HIDDEN_MOMENTS.sub)));
     }
     if (sceneName === "note") {
       animations.push(shownOnCut("#note-caption", startSeconds));

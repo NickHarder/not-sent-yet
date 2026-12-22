@@ -85,7 +85,7 @@ node tools/make-promo-videos.ts     # store/*.mp4, after npm run build (needs ff
 - What a tracker's frame was told, if it sends it in the last moment as the page closes.
 - Hidden fields filled in by another password manager: to the page and to Not Sent Yet, that looks
   the same as the page filling them in itself. Hidden drop-downs, such as country, are left too.
-- A field hidden only by its colours, or by something over it that stays put as the page scrolls.
+- A field hidden only by its colours or a mask, or by something over it that stays put as the page scrolls.
 - Changes to a document that was already written when you started typing in it.
 
 ## Not built yet

@@ -3,7 +3,7 @@
  * family's shared frames (`tools/store-frames.ts`) and in the brand guide's order: (1) the effect,
  * the made-up newsletter page with the note after typing; (2) before and after, which of the
  * page's sends reached each tracker before Submit, with the extension off and on; (3) the
- * popup; (4) control, the settings page; (5) privacy, the closing line over four short facts.
+ * popup; (4) hidden fields, the note after autofill, with its button; (5) privacy, the closing line over four short facts.
  * Then the 440x280 small promo tile and the 1400x560 marquee tile.
  *
  * Run after `npm run build`: `node tools/make-store-images.ts` (needs Playwright's Chromium).
@@ -152,11 +152,15 @@ async function main(): Promise<void> {
       ),
     );
     writeStoreImage(
-      "screenshot-4-control.png",
+      "screenshot-4-hidden-fields.png",
       await screenshot(
-        "Hold your email on every page.",
-        "Even when a site already knows it. Sign-in and checkout still get it.",
-        cardPicture(dataAddressOf(shots.settings), 1120, pictureAreaHeightInPixels.withSubline),
+        "Empty the fields you can’t see.",
+        "Chrome’s autofill fills in fields a page hides. Not Sent Yet clears them.",
+        cardPicture(
+          dataAddressOf(shots.pageWithHiddenNote),
+          1120,
+          pictureAreaHeightInPixels.withSubline,
+        ),
       ),
     );
     writeStoreImage(

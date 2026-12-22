@@ -30,8 +30,8 @@ export class ExtensionBrowser {
     readonly worker: Worker,
   ) {}
 
-  /** Start one, with its welcome page closed. */
-  static async open(): Promise<ExtensionBrowser> {
+  /** Start one, with its welcome page closed, and maybe with more of Chrome's switches. */
+  static async open(switches: readonly string[] = []): Promise<ExtensionBrowser> {
     const context = await chromium.launchPersistentContext(
       mkdtempSync(join(tmpdir(), "not-sent-yet-profile-")),
       {
@@ -42,6 +42,7 @@ export class ExtensionBrowser {
         args: [
           `--disable-extensions-except=${BUILT_EXTENSION_FOLDER}`,
           `--load-extension=${BUILT_EXTENSION_FOLDER}`,
+          ...switches,
         ],
       },
     );

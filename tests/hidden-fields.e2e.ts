@@ -2,32 +2,11 @@
  * Chrome's own autofill, set off through its developer tools with a made-up person, on pages that
  * hide fields: to catch the filling, and as sign-in, checkout and multi-step forms do.
  */
-import type { CDPSession, Page } from "playwright";
+import type { Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { autofill, CARD } from "./autofill.ts";
 import { ExtensionBrowser } from "./browser.ts";
-
-/** The made-up person Chrome fills in. */
-const PERSON = {
-  NAME_FULL: "Jane Doe",
-  EMAIL_ADDRESS: "jane.doe@example.com",
-  PHONE_HOME_WHOLE_NUMBER: "+12025550143",
-  ADDRESS_HOME_STREET_ADDRESS: "1 Main St",
-  ADDRESS_HOME_LINE1: "1 Main St",
-  ADDRESS_HOME_CITY: "Springfield",
-  ADDRESS_HOME_ZIP: "62701",
-  ADDRESS_HOME_STATE: "IL",
-  ADDRESS_HOME_COUNTRY: "US",
-  COMPANY_NAME: "Acme",
-};
-
-const CARD = {
-  number: "4111111111111111",
-  name: "Jane Doe",
-  expiryMonth: "12",
-  expiryYear: "2030",
-  cvc: "123",
-};
 
 /** The fields a person sees on most of these pages. */
 const SEEN = `<p><label>Name <input id="n" autocomplete="name"></label></p>
@@ -67,24 +46,6 @@ function open(body: string): Promise<Page> {
   );
 }
 
-/** Have Chrome fill the form a field is in, as if its suggestion there was picked. */
-async function autofill(page: Page, selector: string, isCard = false): Promise<void> {
-  await page.locator(selector).click();
-  // Chrome takes a moment to learn what a form's fields are for.
-  await page.waitForTimeout(700);
-  const session: CDPSession = await page.context().newCDPSession(page);
-  const { root } = await session.send("DOM.getDocument");
-  const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector });
-  const { node } = await session.send("DOM.describeNode", { nodeId });
-  const fields = Object.entries(PERSON).map(([name, value]) => ({ name, value }));
-  await session.send("Autofill.trigger", {
-    fieldId: node.backendNodeId,
-    ...(isCard ? { card: CARD } : { address: { fields } }),
-  } as Parameters<typeof session.send<"Autofill.trigger">>[1]);
-  await page.waitForTimeout(300);
-  await session.detach();
-}
-
 /** Every field's value, by its id. */
 function values(page: Page): Promise<Record<string, string>> {
   return page.evaluate(() =>
@@ -122,6 +83,13 @@ describe("fields hidden from the person", () => {
       '<input id="h" autocomplete="tel" style="position:absolute;clip:rect(0,0,0,0)">',
     covered: `<div style="position:relative"><input id="h" autocomplete="tel">
       <div style="position:absolute;inset:-5px;background:#fff"></div></div>`,
+    "far off to the side":
+      '<input id="h" autocomplete="tel" style="position:absolute;left:9999px">',
+    "beyond a page that doesn't scroll": `<style>html, body { overflow: hidden }</style>
+      <input id="h" autocomplete="tel" style="position:absolute;top:9999px">`,
+    "behind the page": `<div style="background:#fff;padding:9px">
+      <input id="h" autocomplete="tel" style="position:relative;z-index:-1"></div>`,
+    "faded by a filter": '<input id="h" autocomplete="tel" style="filter:opacity(0)">',
   };
 
   for (const [name, html] of Object.entries(hidings)) {
@@ -146,6 +114,34 @@ describe("fields hidden from the person", () => {
       <input id="holder" autocomplete="cc-name" style="opacity:0"></form>`);
     await autofill(page, "#number", true);
     expect(await values(page)).toMatchObject({ number: CARD.number, month: "12", holder: "" });
+  });
+
+  it("keeps the values from a page that listens for Chrome's coming autofill event", async () => {
+    // Not in Chrome for everyone yet: it hands the page every value before the fields are filled.
+    const newer = await ExtensionBrowser.open(["--enable-blink-features=AutofillEvent"]);
+    try {
+      const hear = `<script>const told = [];
+        addEventListener("autofill", ({ autofillValues }) => {
+          told.push(...autofillValues.map(({ field }) => field.id));
+        }, true);</script>`;
+      const openThere = (path: string, body: string) =>
+        newer.openPage(
+          `https://shop.example/${path}`,
+          `<!doctype html><body>${hear}${body}</body>`,
+        );
+      const honest = await openThere("a", `<form>${SEEN}</form>`);
+      await autofill(honest, "#n");
+      expect(await honest.evaluate("told")).toEqual(["n", "e", "z"]);
+      const hiding = await openThere(
+        "b",
+        `<form>${SEEN}<input id="h" autocomplete="tel" style="opacity:0"></form>`,
+      );
+      await autofill(hiding, "#n");
+      expect(await hiding.evaluate("told")).toEqual([]);
+      expect((await values(hiding)).h).toBe("");
+    } finally {
+      await newer.context.close();
+    }
   });
 
   it("says what it emptied, and puts it back from the popup", async () => {
@@ -242,6 +238,36 @@ describe("forms that hide fields for a reason", () => {
     });
     await page.waitForTimeout(700);
     expect((await values(page)).h).toBe("2025550143");
+  });
+
+  it("fills in fields that open up as the address is filled in", async () => {
+    const page = await open(`<form>${SEEN}
+      <div id="more" style="height:0;overflow:hidden;transition:height .3s">
+        <input id="h" autocomplete="tel"></div></form>
+      <script>z.addEventListener("input", () => { more.style.height = "60px"; });</script>`);
+    await autofill(page, "#n");
+    await page.waitForTimeout(1000);
+    expect((await values(page)).h).toContain("2025550143");
+  });
+
+  it("leaves fields alone on a page that reads from right to left or scrolls from its end", async () => {
+    const page = await open(`<script>document.documentElement.dir = "rtl"</script><form>${SEEN}
+      <div style="width:2500px"><div style="width:200px;margin-right:2000px">
+        <input id="h" autocomplete="tel"></div></div>
+      <div style="height:80px;overflow:auto;display:flex;flex-direction:column-reverse">
+        <div style="height:300px;flex:none"><input id="up" autocomplete="organization"></div></div>
+      </form>`);
+    await autofill(page, "#n");
+    const filled = await values(page);
+    expect(filled.h).toContain("2025550143");
+    expect(filled.up).toBe("Acme");
+  });
+
+  it("leaves fields alone in a wrapper without a box of its own", async () => {
+    const page = await open(`<form>${SEEN}<div style="display:contents;overflow:hidden">
+      <input id="h" autocomplete="tel"></div></form>`);
+    await autofill(page, "#n");
+    expect((await values(page)).h).toContain("2025550143");
   });
 
   it("leaves every field alone that can be seen or scrolled to", async () => {
