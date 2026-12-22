@@ -70,6 +70,7 @@ describe("popup", () => {
     address: "https://www.shop.example/signup",
     held,
     matched: [],
+    hidden: [],
     status,
     isOn: true,
     isPaused: false,

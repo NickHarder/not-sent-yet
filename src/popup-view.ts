@@ -2,12 +2,14 @@
  * What the popup shows for a tab, worked out from the service worker's state for it and from the
  * network rules Chrome says matched there, so it is tested without a browser.
  */
+import type { HiddenDetail } from "./core/hidden-fields.ts";
 import { meaningOfRule, type RuleMeaning } from "./core/network-rules.ts";
 import { siteNameOf } from "./core/sites.ts";
 import {
   entryDetailWords,
   entryWhoWords,
   type HeldEntry,
+  hiddenLineWords,
   notedWords,
   type TabStanding,
   tabWords,
@@ -39,6 +41,8 @@ export interface PopupView {
   readonly site: string | null;
   /** Saved details let through to a site that isn't a known tracker, in words; empty when none. */
   readonly notedLine: string;
+  /** The hidden fields that were emptied, in words; empty when none are. */
+  readonly hiddenLine: string;
   /** Whether to offer a reload, because the page can't hold anything until then. */
   readonly needsReload: boolean;
 }
@@ -128,6 +132,8 @@ export function popupView(options: {
   /** What the page guard held in the tab. */
   readonly held: readonly HeldEntry[];
   readonly matched: readonly MatchedRule[];
+  /** What the hidden fields held that are emptied now. */
+  readonly hidden: readonly HiddenDetail[];
   /** The page's own answer; null when Not Sent Yet isn't running in it. */
   readonly status: PageStatus | null;
   readonly isOn: boolean;
@@ -160,6 +166,7 @@ export function popupView(options: {
     lines: linesOf(entries, options.locale).slice(0, MOST_LINES),
     totalLine: totalWords(options.total),
     notedLine: standing === "holding" ? notedLineOf(options.matched, startedAt) : "",
+    hiddenLine: standing === "holding" ? hiddenLineWords(options.hidden) : "",
     needsReload: standing === "needs reload",
   };
 }

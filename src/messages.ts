@@ -4,6 +4,7 @@
  * tab's content script to the service worker, which turns them into network rules.
  */
 import type { DetailKind, DisguiseHow } from "./core/disguises.ts";
+import { HIDDEN_DETAILS, type HiddenDetail } from "./core/hidden-fields.ts";
 import { MOST_CHARACTERS_SEARCHED } from "./core/typed-memory.ts";
 
 /** Every kind of detail, for checking messages. */
@@ -81,6 +82,24 @@ export interface CheckMessage {
 /** The service worker tells a tab's frames that typing has begun in one of them. */
 export const TYPING_BEGAN = { type: "typing-began" } as const;
 
+/** What the fields a frame holds empty now held: autofill had filled them, and they can't be seen. */
+export interface HiddenFieldsMessage {
+  readonly type: "hidden-fields";
+  readonly details: readonly HiddenDetail[];
+  /** What a form can't be sent without, when it just said so. */
+  readonly needed: HiddenDetail | null;
+}
+
+/** The person wants the hidden fields filled in again; to every frame of the tab. */
+export const PUT_BACK = { type: "put-back" } as const;
+
+/** The service worker asks the top frame to say that hidden fields were emptied. */
+export interface ShowHiddenNoteMessage {
+  readonly type: "show-hidden-note";
+  readonly details: readonly HiddenDetail[];
+  readonly isNeeded: boolean;
+}
+
 /** Anything the content script sends. */
 export type ContentMessage =
   | ActiveMessage
@@ -89,7 +108,9 @@ export type ContentMessage =
   | HeldMessage
   | GoneMessage
   | PauseWorkersMessage
-  | AskMessage;
+  | AskMessage
+  | HiddenFieldsMessage
+  | typeof PUT_BACK;
 
 /** The service worker asks the top frame to show its note. */
 export interface ShowNoteMessage {
@@ -150,6 +171,14 @@ export function contentMessageFrom(raw: unknown): ContentMessage | null {
     }
     case "held":
       return heldMessageFrom(message);
+    case "put-back":
+      return PUT_BACK;
+    case "hidden-fields":
+      return {
+        type: "hidden-fields",
+        details: hiddenDetailsFrom(message.details),
+        needed: hiddenDetailsFrom([message.needed])[0] ?? null,
+      };
     case "pause-workers": {
       const host = shortString(message.host, 255);
       return host === null ? null : { type: "pause-workers", host };
@@ -165,6 +194,25 @@ export function contentMessageFrom(raw: unknown): ContentMessage | null {
     default:
       return null;
   }
+}
+
+/** The known words in a list of what hidden fields held. */
+function hiddenDetailsFrom(raw: unknown): HiddenDetail[] {
+  return Array.isArray(raw) ? HIDDEN_DETAILS.filter((detail) => raw.includes(detail)) : [];
+}
+
+/** Whether a message asks for the hidden fields to be filled in again. */
+export function isPutBack(raw: unknown): boolean {
+  return (raw as { type?: unknown } | null)?.type === PUT_BACK.type;
+}
+
+/** Check a message to the top frame about hidden fields; null when it is not one. */
+export function showHiddenNoteMessageFrom(raw: unknown): ShowHiddenNoteMessage | null {
+  const message = raw as { type?: unknown; details?: unknown; isNeeded?: unknown } | null;
+  const details = hiddenDetailsFrom(message?.details);
+  return message?.type === "show-hidden-note" && details.length > 0
+    ? { type: "show-hidden-note", details, isNeeded: message.isNeeded === true }
+    : null;
 }
 
 /** The text to check for typing, or null when a message is not that question. */

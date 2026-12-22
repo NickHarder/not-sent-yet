@@ -7,10 +7,12 @@
  * nothing, but for one question from a frame that other windows talk to and that sends to a tracker.
  */
 import { type DetailKind, LONGEST_SEARCHED } from "./core/disguises.ts";
+import type { HiddenDetail } from "./core/hidden-fields.ts";
 import { SETTINGS_KEY, type Settings, settingsFrom } from "./core/settings.ts";
 import { isInSite } from "./core/sites.ts";
+import { SIGN_IN_AND_PAYMENT_DOMAINS } from "./core/trackers.ts";
 import { TypedMemory } from "./core/typed-memory.ts";
-import { pageNoteWords } from "./core/wording.ts";
+import { hiddenNoteWords, PUT_BACK_WORDS, pageNoteWords } from "./core/wording.ts";
 import {
   type AskAnswer,
   type AskMessage,
@@ -18,17 +20,21 @@ import {
   checkTextFrom,
   type HeldMessage,
   heldMessageFrom,
+  isPutBack,
   isStatusRequest,
   isTypingBegan,
   LONGEST_VALUE,
   type PageStatus,
   type PauseWorkersMessage,
+  PUT_BACK,
+  showHiddenNoteMessageFrom,
   showNoteMessageFrom,
   type TypedMessage,
 } from "./messages.ts";
 import { EVERY_FORM_KEY, watchFields } from "./page/field-watcher.ts";
 import type { GuardSettings } from "./page/guard.ts";
 import { openContentEnd } from "./page/guard-channel.ts";
+import { HiddenFieldGuard } from "./page/hidden-field-guard.ts";
 import { showPageNote } from "./page/page-note.ts";
 
 /**
@@ -198,6 +204,7 @@ let startedAt = Date.now();
 // Until the settings are read, typing counts; a paused page drops it then.
 let isActive = true;
 let isStrict = false;
+let emptiesHiddenFields = true;
 
 /**
  * Whether something may be typed in another frame of the tab. The top frame is told when that
@@ -238,9 +245,13 @@ function applySettings(settings: Settings): void {
   const wasStrict = isStrict;
   isActive = isActiveWith(settings);
   isStrict = settings.isStrict;
+  emptiesHiddenFields = settings.emptiesHiddenFields;
   sendGuardSettings();
   if (!isActive) {
     releaseForm(EVERY_FORM_KEY);
+  }
+  if (!isActive || !emptiesHiddenFields) {
+    hiddenFields.putBack();
   }
   if (isTopFrame && isActive !== wasActive) {
     send({ type: "active", isActive });
@@ -249,6 +260,39 @@ function applySettings(settings: Settings): void {
     sendings.forEach(sendField);
   }
 }
+
+/** How long emptied fields are gathered before they are told of: autofill fills one by one. */
+const GATHER_HIDDEN_MILLISECONDS = 60;
+
+/** What the emptied fields in this frame held, as last told and as it is now. */
+let hiddenTold = "";
+let hiddenNow: readonly HiddenDetail[] = [];
+let hiddenTimer: number | null = null;
+
+/** Tell the service worker what is emptied, if that changed or a form can't do without. */
+function tellHidden(needed: HiddenDetail | null): void {
+  window.clearTimeout(hiddenTimer ?? undefined);
+  hiddenTimer = null;
+  if (needed !== null || hiddenNow.join() !== hiddenTold) {
+    hiddenTold = hiddenNow.join();
+    send({ type: "hidden-fields", details: hiddenNow, needed });
+  }
+}
+
+/** A frame of a payment or sign-in service: its hidden fields are how it passes autofill around. */
+const isTrustedService = SIGN_IN_AND_PAYMENT_DOMAINS.some((domain) =>
+  isInSite(location.hostname, domain),
+);
+
+// Before the fields are watched, so what is emptied never counts as typed.
+const hiddenFields = new HiddenFieldGuard(window, {
+  isActive: () => isActive && emptiesHiddenFields && !isTrustedService,
+  changed: (details) => {
+    hiddenNow = details;
+    hiddenTimer ??= window.setTimeout(() => tellHidden(null), GATHER_HIDDEN_MILLISECONDS);
+  },
+  needed: tellHidden,
+});
 
 watchFields(window, {
   typed: (fieldKey, formKey, kind, value) => {
@@ -280,8 +324,13 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 window.addEventListener("pagehide", () => {
   if (isTopFrame && hasSent) {
     send({ type: "gone" });
-  } else if (sendings.size > 0) {
-    send({ type: "released", formKey: EVERY_FORM_KEY });
+  } else {
+    if (sendings.size > 0) {
+      send({ type: "released", formKey: EVERY_FORM_KEY });
+    }
+    if (hiddenNow.length > 0) {
+      send({ type: "hidden-fields", details: [], needed: null });
+    }
   }
 });
 window.addEventListener("pageshow", (event) => {
@@ -296,6 +345,8 @@ chrome.runtime.onMessage.addListener((raw, _sender, respond) => {
   const asked = checkTextFrom(raw);
   if (asked !== null) {
     respond(findTypedHere(asked));
+  } else if (isPutBack(raw)) {
+    hiddenFields.stop();
   } else if (isTypingBegan(raw) && !mayOthersType) {
     mayOthersType = true;
     sendGuardSettings();
@@ -309,6 +360,13 @@ if (isTopFrame) {
       const status: PageStatus = { startedAt, needsReload: isActive && !guard.hasGuard };
       respond(status);
       return false;
+    }
+    const hidden = showHiddenNoteMessageFrom(raw);
+    if (hidden !== null) {
+      showPageNote(document, hiddenNoteWords(hidden.details, hidden.isNeeded), {
+        words: PUT_BACK_WORDS,
+        onPress: () => send(PUT_BACK),
+      });
     }
     const note = showNoteMessageFrom(raw);
     if (note !== null) {

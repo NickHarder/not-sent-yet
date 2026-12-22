@@ -4,6 +4,7 @@
  */
 
 import { countedKey, tabStateKey } from "./background-keys.ts";
+import { HIDDEN_DETAILS, type HiddenDetail } from "./core/hidden-fields.ts";
 import { SAVED_DETAILS_KEY, savedDetailsFrom } from "./core/saved-details.ts";
 import {
   SETTINGS_KEY,
@@ -15,7 +16,7 @@ import {
 } from "./core/settings.ts";
 import { isInSite } from "./core/sites.ts";
 import type { HeldEntry } from "./core/wording.ts";
-import { type PageStatus, STATUS_REQUEST } from "./messages.ts";
+import { type PageStatus, PUT_BACK, STATUS_REQUEST } from "./messages.ts";
 import { countOf, heldEntries, type MatchedRule, popupView } from "./popup-view.ts";
 
 /** Thrown when the popup's page lacks an element its script draws into. */
@@ -46,6 +47,9 @@ const strictSwitch = popupElement("strict-switch", HTMLButtonElement);
 const reloadButton = popupElement("reload", HTMLButtonElement);
 const totalLine = popupElement("total", HTMLParagraphElement);
 const notedLine = popupElement("noted", HTMLParagraphElement);
+const hiddenSection = popupElement("hidden-fields", HTMLDivElement);
+const hiddenLine = popupElement("hidden-line", HTMLParagraphElement);
+const putBackButton = popupElement("put-back", HTMLButtonElement);
 const addDetailsLine = popupElement("add-details", HTMLParagraphElement);
 
 /** Show a switch's state in its words and its `aria-checked`. */
@@ -134,6 +138,7 @@ async function draw(): Promise<void> {
   const details = savedDetailsFrom(stored[SAVED_DETAILS_KEY]);
   const tabId = tab?.id;
   let held: readonly HeldEntry[] = [];
+  let hidden: readonly HiddenDetail[] = [];
   let matched: MatchedRule[] = [];
   let status: PageStatus | null = null;
   let total = totalFrom(stored[TOTAL_KEY]);
@@ -144,7 +149,12 @@ async function draw(): Promise<void> {
       matchedRules(tabId),
       pageStatus(tabId),
     ]);
-    held = (session[key] as { held: readonly HeldEntry[] } | undefined)?.held ?? [];
+    const state = session[key] as
+      | { held: readonly HeldEntry[]; hidden: Record<string, readonly HiddenDetail[]> }
+      | undefined;
+    held = state?.held ?? [];
+    const inFrames = Object.values(state?.hidden ?? {}).flat();
+    hidden = HIDDEN_DETAILS.filter((detail) => inFrames.includes(detail));
     matched = matches;
     status = answer;
     if (status !== null) {
@@ -154,7 +164,8 @@ async function draw(): Promise<void> {
   const address = tab?.url ?? null;
   const host = (address === null ? null : URL.parse(address))?.hostname ?? "";
   const isPaused = settings.pausedSites.some((site) => isInSite(host, site));
-  const view = popupView({ address, held, matched, status, isOn: settings.isOn, isPaused, total });
+  const { isOn } = settings;
+  const view = popupView({ address, held, hidden, matched, status, isOn, isPaused, total });
 
   showSwitch(mainSwitch, settings.isOn);
   headline.textContent = view.headline;
@@ -186,6 +197,8 @@ async function draw(): Promise<void> {
   totalLine.textContent = view.totalLine;
   notedLine.textContent = view.notedLine;
   notedLine.hidden = view.notedLine === "";
+  hiddenLine.textContent = view.hiddenLine;
+  hiddenSection.hidden = view.hiddenLine === "";
   addDetailsLine.hidden = details.emails.length + details.phones.length > 0;
 
   siteSwitch.onclick = () => {
@@ -195,6 +208,11 @@ async function draw(): Promise<void> {
   };
   strictSwitch.onclick = () => void saveSettings({ ...settings, isStrict: !settings.isStrict });
   mainSwitch.onclick = () => void saveSettings({ ...settings, isOn: !settings.isOn });
+  putBackButton.onclick = () => {
+    if (tabId !== undefined) {
+      void chrome.tabs.sendMessage(tabId, PUT_BACK).catch(() => undefined);
+    }
+  };
   reloadButton.onclick = () => {
     if (tabId !== undefined) {
       void chrome.tabs.reload(tabId).then(() => window.close());

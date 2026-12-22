@@ -10,6 +10,7 @@
  */
 
 import { countedKey, tabStateKey } from "./background-keys.ts";
+import { HIDDEN_DETAILS, type HiddenDetail } from "./core/hidden-fields.ts";
 import {
   type NetworkRule,
   recorderRules,
@@ -35,8 +36,11 @@ import {
   type ContentMessage,
   contentMessageFrom,
   type HeldMessage,
+  type HiddenFieldsMessage,
   heldMessageFrom,
   type PauseWorkersMessage,
+  PUT_BACK,
+  type ShowHiddenNoteMessage,
   type ShowNoteMessage,
   TYPING_BEGAN,
   type TypedMessage,
@@ -70,6 +74,10 @@ interface TabState {
   held: HeldEntry[];
   /** Whether the page note was shown on this page. */
   hasShownNote: boolean;
+  /** What the hidden fields held that are emptied now, by frame. */
+  hidden: Record<string, readonly HiddenDetail[]>;
+  /** Whether the note about them was shown on this page. */
+  hasShownHiddenNote: boolean;
 }
 
 /** Where the next free rule serial number is kept. */
@@ -95,6 +103,8 @@ async function readTab(tabId: number): Promise<TabState> {
       pausedWorkerHosts: [],
       held: [],
       hasShownNote: false,
+      hidden: {},
+      hasShownHiddenNote: false,
     }
   );
 }
@@ -251,6 +261,35 @@ async function recordHeld(tabId: number, message: HeldMessage): Promise<void> {
   }
 }
 
+/** Keep what a frame's emptied fields held, for the popup, and say so on the page once. */
+async function recordHidden(
+  tabId: number,
+  frameId: number,
+  { details, needed }: HiddenFieldsMessage,
+): Promise<void> {
+  const state = await readTab(tabId);
+  if (details.length === 0) {
+    delete state.hidden[frameId];
+  } else {
+    state.hidden[frameId] = details;
+  }
+  // A form that won't go without one says so whatever the setting: it would look stuck.
+  const isShown =
+    details.length > 0 &&
+    (needed !== null || (!state.hasShownHiddenNote && (await readSettings()).showsPageNote));
+  state.hasShownHiddenNote ||= isShown;
+  await writeTab(tabId, state);
+  if (isShown) {
+    const all = Object.values(state.hidden).flat();
+    const note: ShowHiddenNoteMessage = {
+      type: "show-hidden-note",
+      details: needed === null ? HIDDEN_DETAILS.filter((detail) => all.includes(detail)) : [needed],
+      isNeeded: needed !== null,
+    };
+    await chrome.tabs.sendMessage(tabId, note, { frameId: 0 }).catch(() => undefined);
+  }
+}
+
 /** Show the icon as off (grey) for a tab, or for every tab when `tabId` is undefined. */
 async function showIconState(isActive: boolean, tabId?: number): Promise<void> {
   const variant = isActive ? "" : "-off";
@@ -303,6 +342,12 @@ async function handle(
       return null;
     case "pause-workers":
       return pauseWorkers(tabId, message);
+    case "hidden-fields":
+      await recordHidden(tabId, frameId, message);
+      return null;
+    case "put-back":
+      await chrome.tabs.sendMessage(tabId, PUT_BACK).catch(() => undefined);
+      return null;
     case "ask":
       return askFrames(tabId, frameId, message);
   }
