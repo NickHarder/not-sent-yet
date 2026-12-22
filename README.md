@@ -63,6 +63,7 @@ node tools/make-promo-videos.ts     # store/*.mp4, after npm run build (needs ff
 
 - A site that sends your typing from its own address, or disguises it in a way of its own (its own
   encryption, or letters sent one at a time).
+- The hash of a half-typed email address, which identifies no one. Hashes are held once it is whole.
 - Bodies sent from a worker, which has no page for the guard to run in. Addresses are still held.
 - Typing in rich editors (`contenteditable`) and in closed shadow roots.
 

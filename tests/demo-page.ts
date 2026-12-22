@@ -1,9 +1,10 @@
 /**
  * The made-up sign-up page the end-to-end test and the store screenshots use: a newsletter form on
  * "shop.example" whose own script does what the Leaky Forms study saw real sites do. As you type,
- * it sends your email to a data broker with `fetch`; when you leave the field, a hashed copy to an
- * ad pixel by image address (written as HTML, so only Chrome's network rules can see it); a beacon to a second ad network,
- * your password to an unlisted collector, and a session recorder's upload. After Submit it
+ * it sends your email's SHA-256 to a data broker with `fetch` and to an ad network with a beacon;
+ * when you leave the field, another to an ad pixel by image address (written as HTML, so only
+ * Chrome's network rules can see it); your password to an unlisted collector, and a session
+ * recorder's upload. After Submit it
  * sends the email to the data broker again. No real company's page or code is used.
  */
 
@@ -56,13 +57,16 @@ export function demoPage(): string {
   document.getElementById("email").addEventListener("input", async (event) => {
     const email = event.target.value;
     if (!email.includes("@")) return;
-    fetch(t.dataBroker, { method: "POST", body: JSON.stringify({ email }) })
-      .then(() => window.sent.fetch.push("dataBroker"), () => window.sent.fetch.push("dataBroker:failed"));
     fetch(t.ownSite + "?email=" + encodeURIComponent(email)).then(() => window.sent.fetch.push("ownSite"), () => {});
-    window.sent.beacon.push(navigator.sendBeacon(t.secondAds + "?email=" + encodeURIComponent(email)));
     const recorder = new XMLHttpRequest();
     recorder.open("POST", t.recorder);
     recorder.send("compressed-recording-" + Math.random());
+    // Ad tags hash an address once it looks whole; half of one identifies no one.
+    if (!/^[^@ ]+@[^@ ]+[.][a-z]{2,}$/i.test(email)) return;
+    const hashed = await sha256(email);
+    fetch(t.dataBroker, { method: "POST", body: JSON.stringify({ email: hashed }) })
+      .then(() => window.sent.fetch.push("dataBroker"), () => window.sent.fetch.push("dataBroker:failed"));
+    window.sent.beacon.push(navigator.sendBeacon(t.secondAds + "?email=" + hashed));
   });
   // Like an ad pixel's automatic matching: when the field is left, its hashed value goes out as
   // an image address, written as HTML.

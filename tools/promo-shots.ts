@@ -37,8 +37,8 @@ export interface Shots {
 
 /** The page's trackers as the pictures name them, by the start of the address they send to. */
 const TRACKERS_SHOWN = [
-  { address: TRACKER_ADDRESSES.dataBroker, company: "LiveRamp", detail: "Your email address" },
-  { address: TRACKER_ADDRESSES.secondAds, company: "TikTok", detail: "Your email address" },
+  { address: TRACKER_ADDRESSES.dataBroker, company: "LiveRamp", detail: "Your email, hashed" },
+  { address: TRACKER_ADDRESSES.secondAds, company: "TikTok", detail: "Your email, hashed" },
   { address: TRACKER_ADDRESSES.adPixel, company: "Meta", detail: "Your email, hashed" },
   {
     address: TRACKER_ADDRESSES.recorder,
