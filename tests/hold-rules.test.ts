@@ -1,7 +1,7 @@
 /** Which requests are held: trackers, every other site in stricter mode, passwords, never the page's own site. */
 import { describe, expect, it } from "vitest";
 
-import { destinationOf, holdFor } from "../src/core/hold-rules.ts";
+import { holdFor, suspectAt } from "../src/core/hold-rules.ts";
 import { TypedMemory } from "../src/core/typed-memory.ts";
 
 /** A memory holding an email address and a password typed on a shop. */
@@ -14,11 +14,9 @@ function memory(): TypedMemory {
 
 /** Decide on a request to an address carrying a body, from shop.example. */
 function decide(address: string, body: string, isStrict = false) {
-  const destination = destinationOf(address, "https://shop.example/signup");
-  if (destination === null) {
-    throw new Error("not a web address");
-  }
-  return holdFor(destination, "shop.example", [destination.href, body], memory(), isStrict);
+  const typed = memory();
+  const suspect = suspectAt(address, "https://shop.example/x", "shop.example", typed, isStrict);
+  return suspect === null ? null : holdFor(suspect, body, typed);
 }
 
 describe("holdFor", () => {
@@ -28,7 +26,6 @@ describe("holdFor", () => {
       how: "as typed",
       company: "LiveRamp",
       site: "rlcdn.com",
-      trackerKind: "data broker",
     });
   });
 
@@ -49,17 +46,31 @@ describe("holdFor", () => {
     );
   });
 
+  it("holds from Google's ad paths on google.com, and leaves the rest of it alone", () => {
+    const path = "ccm/form-data/1?em=jane%40example.com";
+    expect(decide(`https://www.google.com/${path}`, "")?.company).toBe("Google");
+    expect(decide(`https://www.google.co.uk/${path}`, "")?.company).toBe("Google");
+    expect(decide("https://www.google.com/maps?q=jane%40example.com", "")).toBeNull();
+  });
+
   it("lets requests without a typed value go", () => {
     expect(decide("https://www.google-analytics.com/g/collect?en=page_view", "")).toBeNull();
   });
 });
 
-describe("destinationOf", () => {
-  it("resolves relative addresses and refuses non-web ones", () => {
-    expect(destinationOf("/a", "https://shop.example/x")?.href).toBe("https://shop.example/a");
-    expect(destinationOf("data:text/plain,hi", "https://shop.example/x")).toBeNull();
-    expect(destinationOf("wss://ws.hotjar.com/api", "https://shop.example/x")?.hostname).toBe(
-      "ws.hotjar.com",
-    );
+describe("suspectAt", () => {
+  /** What is suspected about an address when an email is typed. */
+  const suspectOf = (address: string) => {
+    const typed = new TypedMemory();
+    typed.remember("1", "signup", "email", "jane@example.com");
+    return suspectAt(address, "https://shop.example/x", "shop.example", typed, false);
+  };
+
+  it("passes what can't be held without reading its body", () => {
+    expect(suspectOf("/a")).toBeNull();
+    expect(suspectOf("data:text/plain,hi")).toBeNull();
+    expect(suspectOf("https://")).toBeNull();
+    expect(suspectOf("https://cdn.example.net/app.js")).toBeNull();
+    expect(suspectOf("wss://ws.hotjar.com/api")?.tracker?.company).toBe("Hotjar");
   });
 });

@@ -1,11 +1,9 @@
 /**
  * The email addresses and phone numbers a person saves in Settings, so they are held from
  * trackers on every page even when not typed there: how they are kept in `chrome.storage.local`,
- * checked when added, shown masked, and turned into every form a tracker might receive.
+ * checked when added, and shown masked.
  */
-import { addressFormsOf, type Disguise } from "./disguises.ts";
-import { looksLikeEmail } from "./form-rules.ts";
-import { md5Hex, sha1Hex, sha256Hex } from "./hashes.ts";
+import { looksLikeEmail } from "./disguises.ts";
 
 /** Where the saved details are kept. */
 export const SAVED_DETAILS_KEY = "savedDetails";
@@ -134,33 +132,4 @@ export function maskedEmail(email: string): string {
 /** A phone number shown masked, with its last four digits: "•••4567". */
 export function maskedPhone(phone: string): string {
   return `•••${phone.replace(/\D/g, "").slice(-4)}`;
-}
-
-/** Google's normalising of a Gmail address: dots dropped from the part before the @. */
-function gmailWithoutDots(email: string): string | null {
-  const match = /^([^@]+)@(gmail\.com|googlemail\.com)$/.exec(email);
-  if (match === null) {
-    return null;
-  }
-  const [, local = "", domain = ""] = match;
-  return local.includes(".") ? `${local.replace(/\./g, "")}@${domain}` : null;
-}
-
-/**
- * Every form a saved detail can take in a request's address: as for typed details, plus, for a
- * Gmail address, the hashes of it without dots, which is how Google asks sites to hash it.
- */
-export function savedAddressForms(value: string, kind: SavedKind): Disguise[] {
-  const forms = addressFormsOf(value, kind);
-  if (kind === "email") {
-    const dotless = gmailWithoutDots(value);
-    if (dotless !== null) {
-      forms.push(
-        { text: md5Hex(dotless), how: "hashed" },
-        { text: sha1Hex(dotless), how: "hashed" },
-        { text: sha256Hex(dotless), how: "hashed" },
-      );
-    }
-  }
-  return forms;
 }

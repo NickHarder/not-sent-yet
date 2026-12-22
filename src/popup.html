@@ -10,7 +10,7 @@
         --ground: #f5f1e8;
         --card: #ffffff;
         --ink: #1f2430;
-        --muted: #5f6370;
+        --muted: #666a76;
         --hairline: #e4ded1;
         --accent: #7a4e0b;
         --on-accent: #ffffff;
@@ -123,7 +123,7 @@
         outline: 3px solid var(--ink);
         outline-offset: 2px;
       }
-      #reload-row {
+      #reload {
         margin-top: 10px;
       }
       .noted {
@@ -158,8 +158,11 @@
     </header>
     <main>
       <section aria-labelledby="headline">
-        <h2 id="headline">Held on this page</h2>
-        <p id="subline" class="muted"></p>
+        <div role="status">
+          <h2 id="headline">Looking at this page</h2>
+          <p id="subline" class="muted"></p>
+        </div>
+        <button type="button" id="reload" hidden>Reload this page</button>
         <ul id="held-list"></ul>
         <p id="noted" class="noted" hidden></p>
       </section>
@@ -171,10 +174,6 @@
         <div class="row">
           <span id="strict-label">Hold from every other site too</span>
           <button type="button" role="switch" aria-checked="false" aria-labelledby="strict-label" id="strict-switch">Off</button>
-        </div>
-        <div class="row" id="reload-row" hidden>
-          <span role="status" id="reload-words">Reload this page to apply.</span>
-          <button type="button" id="reload">Reload</button>
         </div>
       </section>
       <section>

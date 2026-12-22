@@ -14,9 +14,11 @@ manifest changes.
   Settings) are the one exception: kept in `chrome.storage.local` under `savedDetails` only, never
   synced, never given to the page's own world, and only ever held from trackers (sign-in and
   payment services in `SIGN_IN_AND_PAYMENT_DOMAINS` are always let through).
-- The page is hostile: the main-world guard keeps the original functions it needs, reports only
-  through a validated event, and gets its settings from which bundle is registered, never from a
-  message the page could send.
+- The page is hostile: the main-world guard keeps the original functions it needs, and talks to the
+  content script only over a random event name agreed before any page script runs
+  (`src/page/guard-channel.ts`), never over anything the page could send or hear.
+- A value too short or common to be telling (`isWholeValue`) is held only as a whole value, never
+  as part of a longer word: a wrong hold breaks a site or tells the person something untrue.
 - Fail open: if anything goes wrong, the site must still work. Hold only sends that carry what the
   person typed, or recorders while a form has unsent typing.
 - Nothing leaves the browser: no `fetch` of our own, no remote code, no analytics. A new permission

@@ -17,6 +17,9 @@ export interface FieldDescription {
 /** Input types whose typing is watched; checkboxes, dates, numbers and the like hold no prose. */
 const WATCHED_INPUT_TYPES = new Set(["text", "email", "tel", "password", "search", "url", ""]);
 
+/** Words that mark a field as a password, whatever its type: "Show password" makes it plain text. */
+const PASSWORD_WORDS = /passw(or)?d|passcode|passphrase|\bpwd\b/i;
+
 /** Words that mark a field as an email address. */
 const EMAIL_WORDS = /e-?mail/i;
 
@@ -41,7 +44,7 @@ export function kindOfField(field: FieldDescription): DetailKind | null {
     return null;
   }
   const autocomplete = field.autocomplete.toLowerCase();
-  if (type === "password" || /password/.test(autocomplete)) {
+  if (type === "password" || /password/.test(autocomplete) || PASSWORD_WORDS.test(field.words)) {
     return "password";
   }
   if (type === "email" || /email/.test(autocomplete) || EMAIL_WORDS.test(field.words)) {
@@ -59,11 +62,6 @@ export function kindOfField(field: FieldDescription): DetailKind | null {
   return "text";
 }
 
-/** A typed value that looks like an email address, whatever its field says. */
-export function looksLikeEmail(value: string): boolean {
-  return /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(value.trim());
-}
-
 /** What the rules need to know about a clicked control. */
 export interface ControlDescription {
   readonly tagName: string;
@@ -72,40 +70,58 @@ export interface ControlDescription {
   readonly role: string;
   /** The control's visible words, its value, and its aria-label, joined. */
   readonly words: string;
-  /** Whether the control sits inside a `<form>`. */
+  /** Whether the control belongs to a `<form>`. */
   readonly isInForm: boolean;
 }
 
-/** Words on a button that send what was typed. */
+/** What pressing a control sends: its own form, every form in the frame, or nothing. */
+export type SendingReach = "own-form" | "every-form" | "nothing";
+
+/** Words that send a form, wherever the button sits. */
 const SENDING_WORDS =
-  /\b(submit|send|sign ?(in|up|on)|log ?in|continue|next|subscribe|join|register|create( an)? account|save|confirm|apply|place (my )?order|pay|check ?out|get started|start|search|go|ok|done|verify|request|download|book|reserve|post|reply|comment)\b/i;
+  /\b(submit|send|sign ?(in|up|on)|log ?(in|on)|subscribe|join|register|create( an| your| my)? account|(place|complete)( my| your)? order|buy now|pay( now)?|check ?out|request|book|reserve)\b/i;
+
+/**
+ * Words that send the form a button belongs to, but outside any form are as likely a cookie banner's
+ * or a carousel's: "OK", "Next", "Save".
+ */
+const MOVING_ON_WORDS =
+  /\b(continue|next|save|confirm|apply|get started|start|search|go|ok|done|verify|download|post|reply|comment)\b/i;
 
 /** Words on a button that only change the form's view: showing a password, clearing, closing. */
 const VIEW_WORDS = /\b(show|hide|toggle|clear|cancel|close|back|remove|delete|edit)\b/i;
 
-/** Whether pressing a control sends the form it belongs to. */
-export function isSubmitControl(control: ControlDescription): boolean {
+/** Most words in a link or a plain element that acts as a button; more is a sentence. */
+const MOST_BUTTON_WORDS = 4;
+
+/** What pressing a control sends. */
+export function sendingReachOf(control: ControlDescription): SendingReach {
   const tagName = control.tagName.toLowerCase();
   const type = control.type.toLowerCase();
-  if (tagName === "input") {
-    return (
-      type === "submit" ||
-      type === "image" ||
-      (type === "button" && SENDING_WORDS.test(control.words))
-    );
+  const { isInForm } = control;
+  const isInput = tagName === "input";
+  if (isInput && (type === "submit" || type === "image")) {
+    return isInForm ? "own-form" : "every-form";
   }
-  const isButtonLike = tagName === "button" || control.role.toLowerCase() === "button";
-  if (!isButtonLike) {
-    return false;
+  if (isInput && type !== "button") {
+    return "nothing";
   }
-  if (
-    VIEW_WORDS.test(control.words) &&
-    !SENDING_WORDS.test(control.words.replace(VIEW_WORDS, ""))
-  ) {
-    return false;
+  const words = control.words.trim();
+  const isButton = isInput || tagName === "button" || control.role.toLowerCase() === "button";
+  if (!isButton && words.split(/\s+/).length > MOST_BUTTON_WORDS) {
+    return "nothing";
   }
-  if (tagName === "button" && control.isInForm && (type === "" || type === "submit")) {
-    return true;
+  const isSending = SENDING_WORDS.test(words);
+  const isMovingOn = MOVING_ON_WORDS.test(words);
+  if (VIEW_WORDS.test(words) && !isSending && !isMovingOn) {
+    return "nothing";
   }
-  return SENDING_WORDS.test(control.words);
+  if (isInForm) {
+    const isSubmitButton = tagName === "button" && (type === "" || type === "submit");
+    return isSubmitButton || isSending || (isButton && isMovingOn) ? "own-form" : "nothing";
+  }
+  if (isSending) {
+    return "every-form";
+  }
+  return isButton && isMovingOn ? "own-form" : "nothing";
 }

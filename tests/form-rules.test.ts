@@ -1,7 +1,8 @@
 /** Which fields are watched and what they hold, and which controls count as pressing Submit. */
 import { describe, expect, it } from "vitest";
 
-import { isSubmitControl, kindOfField, looksLikeEmail } from "../src/core/form-rules.ts";
+import { looksLikeEmail } from "../src/core/disguises.ts";
+import { kindOfField, sendingReachOf } from "../src/core/form-rules.ts";
 
 /** A text input described with some words. */
 function input(type: string, words = "", autocomplete = "") {
@@ -15,6 +16,8 @@ describe("kindOfField", () => {
     expect(kindOfField(input("tel"))).toBe("phone");
     expect(kindOfField(input("text", "mobile number"))).toBe("phone");
     expect(kindOfField(input("password"))).toBe("password");
+    expect(kindOfField(input("text", "new-password"))).toBe("password");
+    expect(kindOfField(input("text", "passport number"))).toBe("text");
     expect(kindOfField(input("text", "first_name"))).toBe("name");
     expect(kindOfField(input("text", "", "given-name"))).toBe("name");
     expect(kindOfField(input("text", "username"))).toBe("text");
@@ -51,21 +54,39 @@ function control(tagName: string, type: string, words: string, isInForm = true, 
   return { tagName, type, role, words, isInForm };
 }
 
-describe("isSubmitControl", () => {
-  it("counts submit buttons and buttons with sending words", () => {
-    expect(isSubmitControl(control("BUTTON", "", "Go"))).toBe(true);
-    expect(isSubmitControl(control("BUTTON", "submit", "→"))).toBe(true);
-    expect(isSubmitControl(control("INPUT", "submit", ""))).toBe(true);
-    expect(isSubmitControl(control("BUTTON", "button", "Continue", false))).toBe(true);
-    expect(isSubmitControl(control("DIV", "", "Sign up", false, "button"))).toBe(true);
-    expect(isSubmitControl(control("BUTTON", "button", "Place order"))).toBe(true);
+describe("sendingReachOf", () => {
+  it("sends the form a submit button or a button with sending words belongs to", () => {
+    for (const button of [
+      control("BUTTON", "", "Go"),
+      control("BUTTON", "submit", "→"),
+      control("INPUT", "submit", ""),
+      control("BUTTON", "button", "Place order"),
+      control("A", "", "Log in"),
+      control("DIV", "", "Sign up"),
+    ]) {
+      expect(sendingReachOf(button), button.words).toBe("own-form");
+    }
   });
 
-  it("doesn't count buttons that change the view or do something else", () => {
-    expect(isSubmitControl(control("BUTTON", "", "Show password"))).toBe(false);
-    expect(isSubmitControl(control("BUTTON", "button", "Clear"))).toBe(false);
-    expect(isSubmitControl(control("BUTTON", "button", "Accept cookies", false))).toBe(false);
-    expect(isSubmitControl(control("A", "", "Sign up", false))).toBe(false);
-    expect(isSubmitControl(control("INPUT", "checkbox", "Remember me"))).toBe(false);
+  it("sends every form from a clear sending button outside them", () => {
+    expect(sendingReachOf(control("BUTTON", "button", "Subscribe", false))).toBe("every-form");
+    expect(sendingReachOf(control("DIV", "", "Sign up", false, "button"))).toBe("every-form");
+    expect(sendingReachOf(control("SPAN", "", "Log in", false))).toBe("every-form");
+  });
+
+  it("doesn't send a form from a cookie banner's or a carousel's button", () => {
+    for (const words of ["OK", "Next", "Save my choices", "Accept and continue"]) {
+      expect(sendingReachOf(control("BUTTON", "button", words, false)), words).toBe("own-form");
+    }
+  });
+
+  it("sends nothing from buttons that change the view, or from links and text in passing", () => {
+    expect(sendingReachOf(control("BUTTON", "", "Show password"))).toBe("nothing");
+    expect(sendingReachOf(control("BUTTON", "button", "Clear"))).toBe("nothing");
+    expect(sendingReachOf(control("BUTTON", "button", "Accept cookies", false))).toBe("nothing");
+    expect(sendingReachOf(control("A", "", "Next", false))).toBe("nothing");
+    const sentence = "Already have an account? Log in here instead";
+    expect(sendingReachOf(control("P", "", sentence, false))).toBe("nothing");
+    expect(sendingReachOf(control("INPUT", "checkbox", "Join the newsletter"))).toBe("nothing");
   });
 });

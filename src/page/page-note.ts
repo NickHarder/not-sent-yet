@@ -51,7 +51,6 @@ export function showPageNote(document: Document, words: string): void {
   note.setAttribute("aria-live", "polite");
   const text = document.createElement("p");
   text.className = "words";
-  text.textContent = words;
   const close = document.createElement("button");
   close.type = "button";
   close.setAttribute("aria-label", "Close this note");
@@ -82,6 +81,14 @@ export function showPageNote(document: Document, words: string): void {
   note.addEventListener("mouseleave", () => {
     timer = window.setTimeout(leave, NOTE_STAYS_MILLISECONDS / 2);
   });
+  note.addEventListener("focusin", () => window.clearTimeout(timer));
+  // In the top layer, so a sign-up form in a dialog doesn't cover it.
+  host.popover = "manual";
   (document.body ?? document.documentElement).append(host);
+  host.showPopover();
+  // Screen readers announce words that arrive in a status, not ones it came with.
+  window.setTimeout(() => {
+    text.textContent = words;
+  }, 50);
   timer = window.setTimeout(leave, NOTE_STAYS_MILLISECONDS);
 }

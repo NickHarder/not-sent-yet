@@ -3,11 +3,19 @@
  * network level, for one tab: one rule per form a value can take in an address, and one rule per
  * session recorder that pauses its uploads while a form has unsent typing. Built here as plain
  * objects so they are tested without Chrome; the service worker adds and removes them.
+ *
+ * What a rule stands for is written in its id, so nothing has to be kept beside the rules for the
+ * popup to name what Chrome says they matched, even after they are removed.
  */
-import { addressFormsOf, type DetailKind, type DisguiseHow } from "./disguises.ts";
-import { type SavedDetails, savedAddressForms } from "./saved-details.ts";
+import { addressPatternsOf, type DetailKind, type DisguiseHow } from "./disguises.ts";
+import type { SavedDetails } from "./saved-details.ts";
 import type { Settings } from "./settings.ts";
-import { allTrackerDomains, SIGN_IN_AND_PAYMENT_DOMAINS, sessionRecorders } from "./trackers.ts";
+import {
+  allTrackerDomains,
+  GOOGLE_AD_PATHS,
+  SIGN_IN_AND_PAYMENT_DOMAINS,
+  sessionRecorders,
+} from "./trackers.ts";
 
 /** A rule, in the shape `chrome.declarativeNetRequest.updateSessionRules` takes. */
 export interface NetworkRule {
@@ -34,13 +42,53 @@ export const HOLD_PRIORITY = 2;
 /** The priority of a rule that lets a send through and only notes it for the popup. */
 export const NOTE_PRIORITY = 1;
 
-/** What a rule stands for, kept beside it so the popup can name what it held. */
+/** What a rule stands for, so the popup can name what it held. */
 export interface RuleMeaning {
   readonly kind: DetailKind | "typing";
   readonly how: DisguiseHow;
   readonly company: string;
   /** True for a rule that let a saved detail through to a site that isn't a known tracker. */
   readonly isNoted?: boolean;
+}
+
+/** The kinds and disguises, in the order rule ids count them. Only ever add to the end. */
+const KINDS: readonly DetailKind[] = ["email", "phone", "password", "name", "text"];
+const HOWS: readonly DisguiseHow[] = ["as typed", "encoded", "hashed"];
+
+/** Whom a value's rule holds from, in the order rule ids count them. */
+const REACHES = [
+  { company: "A tracker" },
+  { company: "Another site" },
+  { company: "Another site", isNoted: true },
+] as const;
+const [FROM_TRACKERS, FROM_EVERY_SITE, NOTED] = [0, 1, 2] as const;
+
+/** Every meaning a rule can have: a value's, then each session recorder's. */
+const MEANINGS: readonly RuleMeaning[] = [
+  ...KINDS.flatMap((kind) =>
+    HOWS.flatMap((how) => REACHES.map((reach) => ({ kind, how, ...reach }))),
+  ),
+  ...sessionRecorders().map(({ company }) => ({
+    kind: "typing" as const,
+    how: "as typed" as const,
+    company,
+  })),
+];
+
+/** Where the recorders' meanings start. */
+const FIRST_RECORDER_MEANING = KINDS.length * HOWS.length * REACHES.length;
+
+/** Rule serials wrap here, well within Chrome's 31-bit rule ids. */
+const MOST_SERIALS = 2 ** 23;
+
+/** The id of the rule with a serial number that means this. */
+function ruleIdOf(serial: number, meaningIndex: number): number {
+  return ((serial % MOST_SERIALS) + 1) * MEANINGS.length + meaningIndex;
+}
+
+/** What the rule with an id stands for. */
+export function meaningOfRule(ruleId: number): RuleMeaning | undefined {
+  return MEANINGS[ruleId % MEANINGS.length];
 }
 
 /** Every request type except the page itself: a typed value is never held from a navigation. */
@@ -67,113 +115,112 @@ const UPLOADS = ["xmlhttprequest", "ping", "websocket", "other"] as const;
 const TRACKER_DOMAINS = allTrackerDomains();
 
 /**
- * Rules that hold one typed value's address forms in a tab: from listed trackers, or from every
- * other site in stricter mode and for passwords. Ids start at `firstId`.
+ * The rules' common part for a value: one for each of its address patterns and, when only trackers
+ * are held from, one more for each of Google's ad paths on google.com.
+ */
+function holdRules(
+  firstSerial: number,
+  value: string,
+  kind: DetailKind,
+  isEverySite: boolean,
+  condition: Partial<NetworkRule["condition"]>,
+): NetworkRule[] {
+  const reach = isEverySite ? FROM_EVERY_SITE : FROM_TRACKERS;
+  let serial = firstSerial;
+  return addressPatternsOf(value, kind).flatMap(({ pattern, how }) => {
+    const places = isEverySite
+      ? [{ urlFilter: pattern }]
+      : [
+          { urlFilter: pattern, requestDomains: TRACKER_DOMAINS },
+          ...GOOGLE_AD_PATHS.map((path) => ({ urlFilter: `.google.*${path}*${pattern}` })),
+        ];
+    return places.map((place) => ({
+      id: ruleIdOf(serial++, meaningIndexOf(kind, how, reach)),
+      priority: HOLD_PRIORITY,
+      action: { type: "block" as const },
+      condition: {
+        ...condition,
+        ...place,
+        domainType: "thirdParty" as const,
+        resourceTypes: EVERY_SUBRESOURCE,
+      },
+    }));
+  });
+}
+
+/** Where a value's meaning is in `MEANINGS`. */
+function meaningIndexOf(kind: DetailKind, how: DisguiseHow, reach: number): number {
+  return (KINDS.indexOf(kind) * HOWS.length + HOWS.indexOf(how)) * REACHES.length + reach;
+}
+
+/**
+ * Rules that hold one typed value in a tab: from listed trackers, or from every other site in
+ * stricter mode and for passwords. Serials start at `firstSerial`, one a rule.
  */
 export function valueRules(
-  firstId: number,
+  firstSerial: number,
   tabId: number,
   value: string,
   kind: DetailKind,
   isStrict: boolean,
-): { rule: NetworkRule; meaning: RuleMeaning }[] {
-  const everyOtherSite = isStrict || kind === "password";
-  return addressFormsOf(value, kind).map((form, index) => ({
-    rule: {
-      id: firstId + index,
-      priority: HOLD_PRIORITY,
-      action: { type: "block" },
-      condition: {
-        urlFilter: form.text,
-        ...(everyOtherSite ? {} : { requestDomains: TRACKER_DOMAINS }),
-        domainType: "thirdParty",
-        tabIds: [tabId],
-        resourceTypes: EVERY_SUBRESOURCE,
-      },
-    },
-    meaning: { kind, how: form.how, company: everyOtherSite ? "Another site" : "A tracker" },
-  }));
+): NetworkRule[] {
+  return holdRules(firstSerial, value, kind, isStrict || kind === "password", { tabIds: [tabId] });
 }
 
 /** Rules that pause every session recorder's uploads in a tab, one per recorder company. */
-export function recorderRules(
-  firstId: number,
-  tabId: number,
-): { rule: NetworkRule; meaning: RuleMeaning }[] {
+export function recorderRules(firstSerial: number, tabId: number): NetworkRule[] {
   return sessionRecorders().map((recorder, index) => ({
-    rule: {
-      id: firstId + index,
-      priority: HOLD_PRIORITY,
-      action: { type: "block" },
-      condition: {
-        requestDomains: recorder.domains,
-        domainType: "thirdParty",
-        tabIds: [tabId],
-        resourceTypes: UPLOADS,
-      },
+    id: ruleIdOf(firstSerial + index, FIRST_RECORDER_MEANING + index),
+    priority: HOLD_PRIORITY,
+    action: { type: "block" },
+    condition: {
+      requestDomains: recorder.domains,
+      domainType: "thirdParty",
+      tabIds: [tabId],
+      resourceTypes: UPLOADS,
     },
-    meaning: { kind: "typing", how: "as typed", company: recorder.company },
   }));
 }
 
 /**
- * Rules for every tab that hold saved details: each address form of each detail is held from
+ * Rules for every tab that hold saved details: each address pattern of each detail is held from
  * listed trackers (from every other site in stricter mode) and, outside stricter mode, noted when
  * it goes to any other site. Sign-in and payment services are left out of both, and so are pages
- * from paused sites. None when switched off. Ids start at `firstId`.
+ * from paused sites. None when switched off.
  */
-export function savedDetailRules(
-  firstId: number,
-  details: SavedDetails,
-  settings: Settings,
-): { rule: NetworkRule; meaning: RuleMeaning }[] {
+export function savedDetailRules(details: SavedDetails, settings: Settings): NetworkRule[] {
   if (!settings.isOn) {
     return [];
   }
   const pausedSites =
     settings.pausedSites.length > 0 ? { excludedInitiatorDomains: settings.pausedSites } : {};
-  const forms = [
-    ...details.emails.flatMap((email) =>
-      savedAddressForms(email, "email").map((form) => ({ form, kind: "email" as const })),
-    ),
-    ...details.phones.flatMap((phone) =>
-      savedAddressForms(phone, "phone").map((form) => ({ form, kind: "phone" as const })),
-    ),
+  const saved = [
+    ...details.emails.map((value) => ({ value, kind: "email" as const })),
+    ...details.phones.map((value) => ({ value, kind: "phone" as const })),
   ];
-  const made: { rule: NetworkRule; meaning: RuleMeaning }[] = [];
-  let id = firstId;
-  for (const { form, kind } of forms) {
-    made.push({
-      rule: {
-        id: id++,
-        priority: HOLD_PRIORITY,
-        action: { type: "block" },
+  const made: NetworkRule[] = [];
+  for (const { value, kind } of saved) {
+    made.push(
+      ...holdRules(made.length, value, kind, settings.isStrict, {
+        excludedRequestDomains: SIGN_IN_AND_PAYMENT_DOMAINS,
+        ...pausedSites,
+      }),
+    );
+    if (settings.isStrict) {
+      continue;
+    }
+    for (const { pattern, how } of addressPatternsOf(value, kind)) {
+      made.push({
+        id: ruleIdOf(made.length, meaningIndexOf(kind, how, NOTED)),
+        priority: NOTE_PRIORITY,
+        action: { type: "allow" },
         condition: {
-          urlFilter: form.text,
-          ...(settings.isStrict ? {} : { requestDomains: TRACKER_DOMAINS }),
-          excludedRequestDomains: SIGN_IN_AND_PAYMENT_DOMAINS,
+          urlFilter: pattern,
+          excludedRequestDomains: [...SIGN_IN_AND_PAYMENT_DOMAINS, ...TRACKER_DOMAINS],
           ...pausedSites,
           domainType: "thirdParty",
           resourceTypes: EVERY_SUBRESOURCE,
         },
-      },
-      meaning: { kind, how: form.how, company: settings.isStrict ? "Another site" : "A tracker" },
-    });
-    if (!settings.isStrict) {
-      made.push({
-        rule: {
-          id: id++,
-          priority: NOTE_PRIORITY,
-          action: { type: "allow" },
-          condition: {
-            urlFilter: form.text,
-            excludedRequestDomains: [...SIGN_IN_AND_PAYMENT_DOMAINS, ...TRACKER_DOMAINS],
-            ...pausedSites,
-            domainType: "thirdParty",
-            resourceTypes: EVERY_SUBRESOURCE,
-          },
-        },
-        meaning: { kind, how: form.how, company: "Another site", isNoted: true },
       });
     }
   }
