@@ -21,8 +21,10 @@ export const TRACKER_ADDRESSES = {
   ownSite: "https://shop.example/api/check",
 } as const;
 
-/** The page's HTML; `withLooks` adds the styling the screenshots use. */
-export function demoPage(): string {
+/** The page's HTML; `trackers` changes where some of its sends go. */
+export function demoPage(
+  trackers: Partial<Record<keyof typeof TRACKER_ADDRESSES, string>> = {},
+): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Lantern &amp; Loom newsletter</title>
 <style>
   body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: #faf7f2; color: #222; }
@@ -47,7 +49,7 @@ export function demoPage(): string {
   <div id="pixels" hidden></div>
 </main>
 <script>
-  const t = ${JSON.stringify(TRACKER_ADDRESSES)};
+  const t = ${JSON.stringify({ ...TRACKER_ADDRESSES, ...trackers })};
   async function sha256(text) {
     const bytes = new TextEncoder().encode(text.trim().toLowerCase());
     const digest = await crypto.subtle.digest("SHA-256", bytes);

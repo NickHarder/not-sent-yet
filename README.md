@@ -26,7 +26,7 @@ quiet change, made on your device.
   Auth0, Okta, Stripe, PayPal and others) and the site itself always get them. Other sites get
   them too, and the popup notes it.
 - A small note on the page the first time it holds something ("Not sent yet: your email address
-  was kept from LiveRamp."), which you can turn off.
+  was kept from Meta."), which you can turn off.
 - The toolbar popup says what it held on this page and from whom, pauses the current site, turns
   on the stricter mode (hold from every other site, listed or not) and counts the sends held.
 - Settings list paused sites and the stricter mode. The welcome and privacy pages say what it

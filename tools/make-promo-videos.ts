@@ -13,9 +13,10 @@
  *   subtract, the end card.
  * - `promo-short.mp4`: the same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok.
  *
- * The number is the Leaky Forms study's (USENIX Security 2022), and the companies are four of those
- * it saw receiving emails before Submit. The page and popup are pictures of the real, built
- * extension (`tools/promo-shots.ts`). Run after `npm run build`:
+ * The number is the Leaky Forms study's (USENIX Security 2022). Meta and TikTok are among those it
+ * saw receiving emails before Submit; the other two are kinds of company, not named. The page and
+ * popup are pictures of the real, built extension (`tools/promo-shots.ts`). Run after
+ * `npm run build`:
  *
  *     node tools/make-promo-videos.ts [--stills <directory>]
  *
@@ -85,12 +86,12 @@ const BRAND: FamilyBrand = {
   detail: "Holds your typing from trackers until you submit.",
 };
 
-/** The companies the sends go to. */
+/** Who the sends go to: two companies the study names, and two kinds it describes. */
 const COMPANIES = [
-  { name: "LiveRamp", kind: "Data broker" },
   { name: "Meta", kind: "Advertising" },
   { name: "TikTok", kind: "Advertising" },
-  { name: "Taboola", kind: "Advertising" },
+  { name: "A data broker", kind: "Buys and sells data" },
+  { name: "An ad network", kind: "Advertising" },
 ] as const;
 
 /** The scenes, in order; a cut plays some of them. */
