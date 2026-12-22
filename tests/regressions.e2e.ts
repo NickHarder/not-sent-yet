@@ -118,6 +118,57 @@ describe("what is held", () => {
     expect(arrived).toBe(false);
   });
 
+  it("holds typing in a squeezed body, a delayed send and a form sent into a hidden frame", async () => {
+    const page = await open('<form><input id="e" type="email"></form>');
+    await type(page, "#e", EMAIL);
+    const got = await page.evaluate(
+      async ([address, email]) => {
+        const squeeze = (text: string) =>
+          new Response(
+            new Blob([text]).stream().pipeThrough(new CompressionStream("gzip")),
+          ).arrayBuffer();
+        const post = (body: BodyInit) =>
+          fetch(address, { method: "POST", mode: "no-cors", body }).then(
+            () => true,
+            () => false,
+          );
+        const sendForm = (action: string, name: string, value: string) => {
+          const frame = document.body.appendChild(document.createElement("iframe"));
+          frame.name = `sink-${name}`;
+          const form = document.body.appendChild(document.createElement("form"));
+          Object.assign(form, { method: "post", action, target: frame.name });
+          const field = form.appendChild(document.createElement("input"));
+          Object.assign(field, { name, value });
+          form.submit();
+        };
+        sendForm(`${address}/form`, "em", email);
+        sendForm(`${address}/other-form`, "page", "home");
+        const { fetchLater } = window as Window & {
+          fetchLater?: (address: string, init: object) => { activated: boolean };
+        };
+        const later = fetchLater?.(`${address}/later`, { method: "POST", body: email });
+        return {
+          squeezed: await post(await squeeze(JSON.stringify({ email }))),
+          squeezedBlob: await post(new Blob([await squeeze(JSON.stringify({ email }))])),
+          squeezedOther: await post(await squeeze('{"page":"home"}')),
+          later: later?.activated,
+        };
+      },
+      [TRACKER, EMAIL] as const,
+    );
+    expect(got).toEqual({
+      squeezed: false,
+      squeezedBlob: false,
+      squeezedOther: true,
+      later: false,
+    });
+    await page.waitForTimeout(300);
+    expect(browser.arrivedAt(`${TRACKER}/form`)).toEqual([]);
+    expect(browser.arrivedAt(`${TRACKER}/other-form`)).toHaveLength(1);
+    const popup = await browser.openPopup(page);
+    await expect.poll(() => popup.locator("#headline").textContent()).toContain("4 sends");
+  });
+
   it("fails a held request the way the browser does", async () => {
     const page = await open('<form><input id="e" type="email"></form>');
     await type(page, "#e", EMAIL);

@@ -1,7 +1,8 @@
 /**
  * Watch a page's form fields for what the person types, and for the moment they send it. Only
- * trusted events send, which a page's own scripts cannot fake: a real click on a submit control,
- * Enter in a field, a real submit. An email address, phone number or password also counts as typed
+ * trusted events send: a real click on a submit control, Enter in a field, a submit. (A page can ask
+ * for a submit itself with `requestSubmit`; it could as well pass the typing on from its own server,
+ * so the guard is against the page's trackers, not the page.) An email address, phone number or password also counts as typed
  * when a script filled it in, as password managers do. Fields in open shadow roots are found
  * through the event's composed path.
  *

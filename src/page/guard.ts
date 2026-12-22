@@ -2,7 +2,8 @@
  * The page guard: runs in the page's own world before any of its scripts, remembers what the
  * person types, and refuses requests that would carry it to a tracker before they submit. It
  * covers the ways a script sends data with a body (`fetch`, `XMLHttpRequest`, `sendBeacon`,
- * `WebSocket`) and the address of a new image, script or frame. Chrome's network rules, set by the
+ * `fetchLater`, `WebSocket`, a form sent into a frame) and the address of a new image, script or
+ * frame. Chrome's network rules, set by the
  * service worker, catch addresses the guard can't see.
  *
  * Requests that couldn't be held, such as the page's own, pass through untouched. A held one fails
@@ -41,6 +42,18 @@ function pageHostOf(): string {
   }
 }
 
+/** Whether bytes start as gzip does: trackers squeeze large bodies with it. */
+function isGzip(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+/** The bytes of a buffer or a view of one. */
+function bytesOf(body: ArrayBuffer | ArrayBufferView): Uint8Array<ArrayBuffer> {
+  return ArrayBuffer.isView(body)
+    ? new Uint8Array(body.buffer as ArrayBuffer, body.byteOffset, body.byteLength)
+    : new Uint8Array(body);
+}
+
 /** Read a request body that is already text-like; null when it has to be read asynchronously. */
 function syncBodyText(body: unknown): string | null {
   if (body === null || body === undefined) {
@@ -60,7 +73,8 @@ function syncBodyText(body: unknown): string | null {
     return parts.join("&");
   }
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
-    return new TextDecoder("utf-8", { fatal: false }).decode(body as ArrayBuffer);
+    const bytes = bytesOf(body);
+    return isGzip(bytes) ? null : new TextDecoder().decode(bytes);
   }
   if (body instanceof Blob) {
     return null;
@@ -75,7 +89,11 @@ async function bodyText(body: unknown): Promise<string> {
     return text;
   }
   try {
-    return await (body as Blob).text();
+    const blob = body instanceof Blob ? body : new Blob([bytesOf(body as ArrayBuffer)]);
+    if (isGzip(new Uint8Array(await blob.slice(0, 2).arrayBuffer()))) {
+      return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    }
+    return await blob.text();
   } catch {
     return "";
   }
@@ -86,6 +104,7 @@ export function startGuard(): void {
   const memory = new TypedMemory();
   const pageHost = pageHostOf();
   const dispatch = EventTarget.prototype.dispatchEvent;
+  const attribute = Element.prototype.getAttribute;
   let settings: GuardSettings = { isActive: true, isStrict: false };
   const report = openGuardEnd((sent) => {
     settings = sent as GuardSettings;
@@ -218,6 +237,40 @@ export function startGuard(): void {
       },
     });
   }
+
+  const later = window as Window & { fetchLater?: (...argumentList: unknown[]) => unknown };
+  if (typeof later.fetchLater === "function") {
+    later.fetchLater = new Proxy(later.fetchLater, {
+      apply(original, thisArgument, argumentList: unknown[]) {
+        const [input, init] = argumentList as [unknown, RequestInit | undefined];
+        const request = suspect(input instanceof Request ? input.url : String(input));
+        if (request === null || !isHeld(request, syncBodyText(init?.body) ?? "")) {
+          return Reflect.apply(original, thisArgument, argumentList);
+        }
+        // Asked for and at once called off, so the page gets the browser's own answer.
+        const calledOff = new AbortController();
+        const answer = Reflect.apply(original, thisArgument, [
+          input,
+          { ...init, signal: calledOff.signal },
+        ]);
+        calledOff.abort();
+        return answer;
+      },
+    });
+  }
+
+  HTMLFormElement.prototype.submit = new Proxy(HTMLFormElement.prototype.submit, {
+    apply(original, form: HTMLFormElement, argumentList: unknown[]) {
+      // A form that a script sends into a frame is a hidden send; one that leaves the page isn't.
+      const target = attribute.call(form, "target") ?? "";
+      const isHidden = target !== "" && !target.startsWith("_");
+      const request = isHidden ? suspect(attribute.call(form, "action") ?? "") : null;
+      if (request !== null && isHeld(request, syncBodyText(new FormData(form)) ?? "")) {
+        return undefined;
+      }
+      return Reflect.apply(original, form, argumentList);
+    },
+  });
 
   WebSocket.prototype.send = new Proxy(WebSocket.prototype.send, {
     apply(original, socket: WebSocket, argumentList: unknown[]) {

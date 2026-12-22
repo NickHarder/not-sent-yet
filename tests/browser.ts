@@ -37,6 +37,8 @@ export class ExtensionBrowser {
       {
         channel: "chromium",
         locale: "en-US",
+        // Requests the browser itself makes aren't answered here; nothing may reach the network.
+        proxy: { server: "http://127.0.0.1:9" },
         args: [
           `--disable-extensions-except=${BUILT_EXTENSION_FOLDER}`,
           `--load-extension=${BUILT_EXTENSION_FOLDER}`,

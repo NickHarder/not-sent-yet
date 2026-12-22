@@ -8,7 +8,7 @@ manifest changes.
   comment on every module, class, function and exported constant.
 - Test first under `tests/` with vitest. Never weaken a test to make it pass.
 - `src/core/` is pure: no `chrome`, no DOM, no network.
-- Typed values live only in `chrome.storage.session` and memory, never in `chrome.storage.local`,
+- Typed values live only in memory and in the tab's session rules, never in `chrome.storage.session`, `chrome.storage.local`,
   never in a log, never in the held list (which keeps the kind of detail, not the value). The e2e
   test checks this; keep it. Saved details (the emails and phone numbers a person adds in
   Settings) are the one exception: kept in `chrome.storage.local` under `savedDetails` only, never
