@@ -1,27 +1,25 @@
 /**
- * Make Not Sent Yet's promo videos into `store/`, to the family's promo plan: one idea, *Type
- * freely. Send when you mean it.*, opened on the viewer's own problem rather than the logo, with
- * the family's brand codes (the icon in the corner from the first frame, the subtract blade that
- * cuts the old thing in two, the shared end card with "An extension by Nick Harder"):
+ * Make Not Sent Yet's promo videos into `store/`, in the family's slower, plainer style (the brand
+ * guide's "Fourth update"): one form with one email box, two trackers, one thing moving at a time,
+ * and every scene held long enough to read all its words.
  *
  * - `promo-trailer.mp4`: 30 seconds, 1920x1080, with music (`tools/promo-music.ts`, in A major),
- *   for the listing's YouTube video: an email typed into a sign-up form while lines run from it
- *   to four companies ("They already have your email."); the subtract, which cuts those lines, a
- *   bar like the icon's that stops the next ones, and "Held" on each company ("Type freely. Send
- *   when you mean it."); a form whose hidden fields Chrome's autofill fills in, and the note as
- *   they are emptied; the page's note; the popup; the end card.
- * - `promo-video.mp4`: 15 seconds, 1280x720, with music, for X and LinkedIn: the sends, the
- *   subtract, the end card.
+ *   for the listing's YouTube video: an email is typed and Submit isn't pressed; it reaches two
+ *   trackers anyway; the blade cuts the lines and the real page note says so; Submit is pressed
+ *   and the form goes through; the end card.
+ * - `promo-video.mp4`: 15 seconds, 1280x720, with music, for X and LinkedIn: the same story in
+ *   three lines.
  * - `promo-short.mp4`: the same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok.
  *
- * The number is the Leaky Forms study's (USENIX Security 2022). Meta and TikTok are among those it
- * saw receiving emails before Submit; the other two are kinds of company, not named. The page and
- * popup are pictures of the real, built extension (`tools/promo-shots.ts`). Run after
+ * Meta and TikTok are among those the Leaky Forms study (USENIX Security 2022) saw receiving
+ * emails before Submit. The note is a picture of the real, built extension
+ * (`tools/promo-shots.ts`). It shows when a send is held, so it comes before Submit is pressed.
+ * After Submit the hold lifts for every company, so the trackers aren't in that scene. Run after
  * `npm run build`:
  *
  *     node tools/make-promo-videos.ts [--stills <directory>]
  *
- * --stills saves two stills of every scene of every cut and encodes nothing, to check the framing.
+ * --stills saves a still of every second of every cut and encodes nothing, to check the framing.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,21 +27,23 @@ import { join } from "node:path";
 import { beatSeconds, type MusicPlan, promoMusicWav } from "./promo-music.ts";
 import { DEMO_EMAIL, takeShots } from "./promo-shots.ts";
 import {
-  cameraMovedIn,
   cornerIconHtml,
   cornerIconShown,
+  easings,
   endCardAnimations,
   endCardHtml,
   type FamilyBrand,
   type Filming,
   familyStageCss,
   film,
-  flownIn,
+  pointerPath,
+  pointerPresses,
+  pointerSvg,
   poppedIn,
+  readingSeconds,
   type StageAnimation,
-  sceneShown,
   shownOnCut,
-  slammedIn,
+  shownPlainly,
   stageSize,
   stills,
   subtractAnimations,
@@ -70,11 +70,6 @@ function dataAddressOf(bytes: Buffer, mimeType: string): string {
   return `data:${mimeType};base64,${bytes.toString("base64")}`;
 }
 
-/** A PNG's width in CSS pixels: half its width in device pixels, from its header. */
-function cssWidthOf(png: Buffer): number {
-  return png.readUInt32BE(16) / 2;
-}
-
 const BRAND: FamilyBrand = {
   name: "Not Sent Yet",
   iconAddress: dataAddressOf(
@@ -84,96 +79,168 @@ const BRAND: FamilyBrand = {
   deepAccent: ACCENT_COLOR,
   brightAccent: BRIGHT_ACCENT_COLOR,
   tagline: "Type freely. Send when you mean it.",
-  detail: "Holds your typing from trackers until you submit.",
+  detail: "Stops forms leaking before you submit.",
 };
 
-/** Who the sends go to: two companies the study names, and two kinds it describes. */
-const COMPANIES = [
-  { name: "Meta", kind: "Advertising" },
-  { name: "TikTok", kind: "Advertising" },
-  { name: "A data broker", kind: "Buys and sells data" },
-  { name: "An ad network", kind: "Advertising" },
-] as const;
+/** Who the sends go to: two companies the study names. */
+const COMPANIES = ["Meta", "TikTok"] as const;
 
-/** The scenes, in order; a cut plays some of them. */
-const SCENE_NAMES = ["leak", "swap", "hidden", "note", "control", "close"] as const;
+/** The scenes, in order; every cut plays all of them. */
+const SCENE_NAMES = ["leak", "hold", "send", "close"] as const;
 type SceneName = (typeof SCENE_NAMES)[number];
 
-/** A cut of the video: when each scene starts and ends, its stage, its size and its file. */
+/** A line of a caption: its words, and when it shows, in seconds of the video. */
+interface CaptionLine {
+  readonly scene: SceneName;
+  readonly words: string;
+  readonly from: number;
+  readonly until: number;
+  /** Whether it stands under another line, not in its place. */
+  readonly isSecond?: boolean;
+}
+
+/** A stretch a viewer has to read: its length must allow for every word new in it. */
+interface Reading {
+  readonly from: number;
+  readonly until: number;
+  readonly words: string;
+}
+
+/** A cut of the video: its file, its stage, and when everything in it happens, in seconds. */
 interface Cut {
   readonly fileName: string;
   readonly totalSeconds: number;
   readonly upright: boolean;
   readonly scale: number;
-  /** Each scene's start and end, in seconds; a scene a cut leaves out is absent. */
-  readonly sceneSeconds: Partial<Record<SceneName, readonly [number, number]>>;
+  /** When each scene starts; it ends when the next one starts. */
+  readonly starts: Record<SceneName, number>;
+  readonly captions: readonly CaptionLine[];
+  readonly readings: readonly Reading[];
+  readonly typed: readonly [number, number];
+  /** When the form moves up for the trackers and they arrive, or null if they are there. */
+  readonly trackersArrive: number | null;
+  /** When the line to each tracker starts, one after the other. */
+  readonly lines: readonly [number, number];
+  /** Whether a tracker that got the email says so in words, or by a tick. */
+  readonly saysInWords: boolean;
+  /** When the lines start again under the hold, and when the blade cuts them. */
+  readonly linesAgain: number;
+  readonly blade: number;
+  /** When the page note shows, or null in a cut with no time to read it. */
+  readonly note: number | null;
+  /** When Submit is pressed. */
+  readonly press: number;
 }
 
-/** The trailer: the plan's beat sheet. */
 const TRAILER_CUT: Cut = {
   fileName: "promo-trailer.mp4",
   totalSeconds: 30,
   upright: false,
   scale: 1.5,
-  sceneSeconds: {
-    leak: [0, 5],
-    swap: [5, 10],
-    hidden: [10, 16],
-    note: [16, 20],
-    control: [20, 25],
-    close: [25, 30],
-  },
+  starts: { leak: 0, hold: 11.5, send: 20, close: 25 },
+  captions: [
+    { scene: "leak", words: "You type your email.", from: 0, until: 5.5 },
+    {
+      scene: "leak",
+      words: "You haven\u2019t pressed Submit.",
+      from: 2.8,
+      until: 5.5,
+      isSecond: true,
+    },
+    { scene: "leak", words: "Some sites have already passed it on.", from: 5.5, until: 11.5 },
+    { scene: "hold", words: "Not Sent Yet holds it back.", from: 11.5, until: 20 },
+    { scene: "send", words: "It goes when you press Submit.", from: 20, until: 25 },
+  ],
+  readings: [
+    {
+      from: 0,
+      until: 5.5,
+      words: `You type your email. You haven't pressed Submit. ${DEMO_EMAIL}`,
+    },
+    {
+      from: 5.5,
+      until: 11.5,
+      words: "Some sites have already passed it on. Meta TikTok Has your email",
+    },
+    {
+      from: 11.5,
+      until: 20,
+      words:
+        "Not Sent Yet holds it back. Meta TikTok Not sent yet: your email address was kept from TikTok.",
+    },
+    { from: 20, until: 25, words: "It goes when you press Submit. Thanks!" },
+  ],
+  typed: [0.4, 2.4],
+  trackersArrive: 5.5,
+  lines: [6.9, 8.7],
+  saysInWords: true,
+  linesAgain: 12.8,
+  blade: 14,
+  note: 15.6,
+  press: 22.4,
 };
 
-/** How long each scene's moments are written for; a cut plays them closer together if it is short. */
-const WRITTEN_SECONDS: Record<SceneName, number> = {
-  leak: 5,
-  swap: 8,
-  hidden: 6,
-  note: 5,
-  control: 6,
-  close: 5,
-};
-
-/** The 15-second cuts: the sends, the subtract, the end card. */
-const SHORT_SCENES = { leak: [0, 4], swap: [4, 10], close: [10, 15] } as const;
-const SHORT_CUT: Cut = {
-  fileName: "promo-video.mp4",
+/** The three lines of the 15-second cuts. */
+const SHORT_BEATS = {
   totalSeconds: 15,
-  upright: false,
-  scale: 1,
-  sceneSeconds: SHORT_SCENES,
-};
+  starts: { leak: 0, hold: 5.4, send: 7.8, close: 10 },
+  captions: [
+    { scene: "leak", words: "You haven\u2019t pressed Submit.", from: 0, until: 5.4 },
+    { scene: "leak", words: "They have your email.", from: 2.2, until: 5.4, isSecond: true },
+    { scene: "hold", words: "Not Sent Yet holds it", from: 5.4, until: 7.8 },
+    { scene: "send", words: "Not Sent Yet holds it", from: 7.8, until: 10 },
+    { scene: "send", words: "until you press Submit.", from: 7.8, until: 10, isSecond: true },
+  ],
+  readings: [
+    {
+      from: 0,
+      until: 5.4,
+      words: `You haven't pressed Submit. They have your email. ${DEMO_EMAIL} Meta TikTok`,
+    },
+    // One sentence over two scenes.
+    { from: 5.4, until: 10, words: "Not Sent Yet holds it until you press Submit." },
+  ],
+  typed: [0.3, 1.9],
+  trackersArrive: null,
+  lines: [2.7, 3.7],
+  saysInWords: false,
+  linesAgain: 5.6,
+  blade: 6.2,
+  note: null,
+  press: 9,
+} as const satisfies Partial<Cut>;
+const SHORT_CUT: Cut = { ...SHORT_BEATS, fileName: "promo-video.mp4", upright: false, scale: 1 };
 const UPRIGHT_CUT: Cut = {
+  ...SHORT_BEATS,
   fileName: "promo-short.mp4",
-  totalSeconds: 15,
   upright: true,
   scale: 1.5,
-  sceneSeconds: SHORT_SCENES,
 };
 
-/** The swap scene's moments, in seconds of the time it is written for. */
-const SWAP_MOMENTS = { subtract: 0.6, after: 1.2, sub: 3, tries: [4.2, 5.8] } as const;
+/** When a scene of a cut ends. */
+function endOf(cut: Cut, sceneName: SceneName): number {
+  const next = SCENE_NAMES[SCENE_NAMES.indexOf(sceneName) + 1];
+  return next === undefined ? cut.totalSeconds : cut.starts[next];
+}
 
-/** The hidden-fields scene's moments: autofill, the cut, the note. */
-const HIDDEN_MOMENTS = { filled: 0.8, subtract: 2.2, note: 3.2, sub: 4 } as const;
+/** Fails a cut that shows words for less time than a first-time viewer needs to read them. */
+function requireTimeToRead(cut: Cut): void {
+  for (const { from, until, words } of cut.readings) {
+    const needed = readingSeconds(words.split(/\s+/).length);
+    if (until - from < needed - 0.001) {
+      throw new Error(`${cut.fileName}: ${until - from} s for "${words}", which needs ${needed} s`);
+    }
+  }
+}
 
-/** How long `flownIn` and `slammedIn` take to land, in seconds (`tools/promo-stage.ts`). */
-const FLY_IN_SECONDS = 0.5;
-const SLAM_SECONDS = 0.15;
-
-/** The music: A major, its parts on the trailer's cuts; F-sharp minor under the sends. */
+/** The music: A major, its parts on the cut's scenes; F-sharp minor under the sends. */
 function musicPlanOf(cut: Cut): MusicPlan {
-  const swap = cut.sceneSeconds.swap ?? [0, 0];
-  const close = cut.sceneSeconds.close ?? [cut.totalSeconds, cut.totalSeconds];
-  const pace = (swap[1] - swap[0]) / WRITTEN_SECONDS.swap;
-  const subtractAt = swap[0] + SWAP_MOMENTS.subtract * pace;
   return {
     totalSeconds: cut.totalSeconds,
     problemSeconds: 0,
-    fixSeconds: Math.ceil((subtractAt + 0.6) / beatSeconds) * beatSeconds,
-    closeSeconds: close[0],
-    subtractSeconds: subtractAt,
+    fixSeconds: Math.ceil((cut.blade + 0.6) / beatSeconds) * beatSeconds,
+    closeSeconds: cut.starts.close,
+    subtractSeconds: cut.blade,
     problemChords: [
       [54, 57, 61],
       [50, 54, 57],
@@ -192,431 +259,257 @@ function musicPlanOf(cut: Cut): MusicPlan {
 
 const shots = await takeShots();
 
-/** A point on the stage. */
-interface Point {
-  readonly x: number;
-  readonly y: number;
+/** A box on the stage, in pixels. */
+interface Box {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 /** How wide the typed email is in the stage's font, in pixels. */
-const TYPED_WIDTH_PIXELS = 274;
+const TYPED_WIDTH_PIXELS = 365;
 
 /** Where things sit on a stage, wide or upright. */
 interface Layout {
   readonly width: number;
   readonly height: number;
-  readonly captionTop: number;
-  /** The sign-up card: its box. */
-  readonly form: { left: number; top: number; width: number };
-  /** Where the sends leave the email field. */
-  readonly from: Point;
-  /** Each company chip's top-left corner, and the chips' size. */
-  readonly chips: readonly Point[];
-  readonly chipSize: { width: number; height: number };
-  /** Whether lines run down to the chips (upright) or across (wide). */
-  readonly linesRunDown: boolean;
-  /** The bar that stops the sends, across the lines. */
-  readonly bar: { left: number; top: number; width: number; height: number };
-  /** Where the line under everything goes. */
-  readonly subTop: number;
+  readonly captionTops: readonly [number, number];
+  /** The form, above the trackers. */
+  readonly form: Box;
+  /** How far the form moves to stand in the middle when it is alone. */
+  readonly formAloneShift: { readonly x: number; readonly y: number };
+  /** Where the pointer presses Submit, before that move. */
+  readonly pressAt: { readonly x: number; readonly y: number };
+  readonly trackers: readonly Box[];
+  /** The line from the form to each tracker, as an SVG path. */
+  readonly linePaths: readonly string[];
+  /** The box the lines fill, which the blade cuts across its middle. */
+  readonly linesBox: Box;
+  readonly noteTop: number;
 }
 
 const WIDE_LAYOUT: Layout = {
   width: stageSize.width,
   height: stageSize.height,
-  captionTop: 64,
-  form: { left: 110, top: 220, width: 470 },
-  from: { x: 560, y: 360 },
-  chips: [
-    { x: 780, y: 176 },
-    { x: 780, y: 276 },
-    { x: 780, y: 376 },
-    { x: 780, y: 476 },
+  captionTops: [52, 122],
+  form: { left: 225, top: 214, width: 830, height: 120 },
+  formAloneShift: { x: 0, y: 82 },
+  pressAt: { x: 960, y: 278 },
+  trackers: [
+    { left: 225, top: 450, width: 400, height: 88 },
+    { left: 655, top: 450, width: 400, height: 88 },
   ],
-  chipSize: { width: 390, height: 76 },
-  linesRunDown: false,
-  bar: { left: 663, top: 262, width: 14, height: 200 },
-  subTop: 600,
+  linePaths: ["M425 334 L425 450", "M855 334 L855 450"],
+  linesBox: { left: 225, top: 334, width: 830, height: 116 },
+  noteTop: 568,
 };
 const UPRIGHT_LAYOUT: Layout = {
   width: uprightStageSize.width,
   height: uprightStageSize.height,
-  captionTop: 170,
-  form: { left: 70, top: 380, width: 580 },
-  from: { x: 95, y: 652 },
-  chips: [
-    { x: 120, y: 750 },
-    { x: 120, y: 842 },
-    { x: 120, y: 934 },
-    { x: 120, y: 1026 },
+  captionTops: [200, 264],
+  form: { left: 60, top: 430, width: 600, height: 224 },
+  formAloneShift: { x: 0, y: 60 },
+  pressAt: { x: 432, y: 590 },
+  trackers: [
+    { left: 60, top: 850, width: 285, height: 110 },
+    { left: 375, top: 850, width: 285, height: 110 },
   ],
-  chipSize: { width: 480, height: 76 },
-  linesRunDown: true,
-  bar: { left: 70, top: 700, width: 580, height: 14 },
-  subTop: 1130,
+  linePaths: ["M202 654 L202 850", "M517 654 L517 850"],
+  linesBox: { left: 60, top: 654, width: 600, height: 196 },
+  noteTop: 1040,
 };
 
-/** The line from the email field to one chip, as an SVG path. */
-function linePath(layout: Layout, chip: Point): string {
-  const { from } = layout;
-  if (layout.linesRunDown) {
-    const end = { x: chip.x, y: chip.y + layout.chipSize.height / 2 };
-    return `M${from.x} ${from.y} C${from.x} ${end.y}, ${from.x} ${end.y}, ${end.x} ${end.y}`;
-  }
-  const end = { x: chip.x, y: chip.y + layout.chipSize.height / 2 };
-  return `M${from.x} ${from.y} C${from.x + 120} ${from.y}, ${end.x - 120} ${end.y}, ${end.x} ${end.y}`;
+/** A box as CSS. */
+function placed({ left, top, width, height }: Box): string {
+  return `left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
 }
 
-/** The first part of each line, from the email field to the bar. */
-function linePathsToBar(layout: Layout): string[] {
-  const { from, bar } = layout;
-  if (layout.linesRunDown) {
-    return [0.05, 0.35, 0.65, 0.95].map((share) => {
-      const x = bar.left + bar.width * share;
-      return `M${x} ${from.y} L${x} ${bar.top}`;
-    });
-  }
-  return layout.chips.map((chip) => {
-    // The first half of the line's curve, split at its middle.
-    const endY = chip.y + layout.chipSize.height / 2;
-    const middle = { x: (from.x + chip.x) / 2, y: (from.y + endY) / 2 };
-    const second = { x: (from.x + 120 + middle.x - 10) / 2, y: (3 * from.y + endY) / 4 };
-    return `M${from.x} ${from.y} C${from.x + 60} ${from.y}, ${second.x} ${second.y}, ${middle.x} ${middle.y}`;
-  });
-}
-
-/** The bar, and the sends that stop at it. */
-function stoppedSendsHtml(layout: Layout): string {
-  const { bar } = layout;
-  const lines = linePathsToBar(layout)
-    .map((path) => `<path class="try" d="${path}" pathLength="100" />`)
-    .join("");
-  return `<svg width="${layout.width}" height="${layout.height}" class="at lines" style="left:0;top:0">${lines}</svg>
-    <div class="at pop" id="swap-bar" style="left:${bar.left}px;top:${bar.top}px;width:${bar.width}px;height:${bar.height}px;border-radius:7px;background:${ACCENT_COLOR}"></div>`;
-}
-
-/** The sign-up card, with the email typed into it (revealed over time in the leak scene). */
-function formHtml(prefix: string, layout: Layout): string {
-  const { form } = layout;
-  return `<div class="at form" id="${prefix}-form" style="left:${form.left}px;top:${form.top}px;width:${form.width}px">
-    <div class="form-title">10% off your first order</div>
-    <div class="form-label">Email address</div>
-    <div class="field"><span class="typed" id="${prefix}-typed">${DEMO_EMAIL}</span><span class="caret"></span></div>
-    <div class="form-button">Submit</div>
+/** The form: one email box with the email in it, and Submit. */
+function formHtml(sceneName: SceneName, layout: Layout): string {
+  return `<div class="at form" id="${sceneName}-form" style="${placed(layout.form)}">
+    <div class="field"><span class="typed" id="${sceneName}-typed">${DEMO_EMAIL}</span><span class="caret"></span></div>
+    <div class="form-button" id="${sceneName}-button">Submit${sceneName === "send" ? '<div class="at thanks" id="send-thanks">Thanks!</div>' : ""}</div>
   </div>`;
 }
 
-/** The lines and the company chips, each chip with a "Held" tag for after the subtract. */
-function sendsHtml(prefix: string, layout: Layout): string {
-  const lines = layout.chips
+/** The trackers, and the lines that run to them from the form. */
+function trackersHtml(sceneName: SceneName, layout: Layout, saysInWords: boolean): string {
+  const lines = layout.linePaths
     .map(
-      (chip, chipIndex) =>
-        `<path id="${prefix}-line-${chipIndex}" d="${linePath(layout, chip)}" pathLength="100" />`,
+      (path, index) =>
+        `<path class="${sceneName}-line" id="${sceneName}-line-${index}" d="${path}" pathLength="100" />`,
     )
     .join("");
-  const chips = COMPANIES.map((company, chipIndex) => {
-    const chip = layout.chips[chipIndex] ?? { x: 0, y: 0 };
-    return `<div class="at chip ${prefix === "leak" ? "pop" : ""}" id="${prefix}-chip-${chipIndex}" style="left:${chip.x}px;top:${chip.y}px;width:${layout.chipSize.width}px;height:${layout.chipSize.height}px">
-      <div class="chip-name">${company.name}</div><div class="chip-kind">${company.kind}</div>
-      <div class="at tag got">Got it</div></div>`;
+  const trackers = COMPANIES.map((company, index) => {
+    const box = layout.trackers[index];
+    if (box === undefined) throw new Error(`no place for ${company}`);
+    const got =
+      sceneName === "leak"
+        ? `<span class="got" id="leak-got-${index}">${saysInWords ? "Has your email" : `<b style="font-size:44px">\u2713</b>`}</span>`
+        : "";
+    return `<div class="at tracker" style="${placed(box)}">${company}${got}</div>`;
   }).join("");
-  return `<div class="at" id="${prefix}-lines" style="left:0;top:0;width:${layout.width}px;height:${layout.height}px">
-      <svg width="${layout.width}" height="${layout.height}" class="lines">${lines}</svg></div>
-    ${chips}`;
+  const { left, top, width, height } = layout.linesBox;
+  return `<div class="at" id="${sceneName}-lines" style="${placed(layout.linesBox)}">
+      <svg viewBox="${left} ${top} ${width} ${height}" width="${width}" height="${height}" class="lines">${lines}</svg></div>
+    <div id="${sceneName}-trackers">${trackers}</div>`;
 }
 
-/** The "Held" tags over the chips, flown in together after the subtract. */
-function heldTagsHtml(layout: Layout): string {
-  const tags = layout.chips
-    .map(
-      (chip) =>
-        `<div class="at" style="left:${chip.x}px;top:${chip.y}px;width:${layout.chipSize.width}px;height:${layout.chipSize.height}px"><div class="at tag held">Held</div></div>`,
-    )
-    .join("");
-  return `<div class="at" id="swap-held" style="left:0;top:0;width:${layout.width}px;height:${layout.height}px;opacity:0">${tags}</div>`;
-}
+/** How wide the page note is shown: twice its size on a page. */
+const NOTE_WIDTH_PIXELS = 760;
 
-/** The page with the note, under its caption, and the popup, on the right. */
-const PAGE_WIDTH_PIXELS = 980;
-const POPUP_SCALE = 1.45;
-/** The part of the popup shown, from its top: down to the switches. */
-const POPUP_SHOWN_PIXELS = 287 * POPUP_SCALE;
-const POPUP_WIDTH_PIXELS = cssWidthOf(shots.popup) * POPUP_SCALE;
-
-/** The stage for a layout: every scene, the corner icon. */
-function stageHtmlOf(layout: Layout, upright: boolean): string {
-  const caption = (id: string, text: string, extraStyle = ""): string =>
-    `<div class="at centered caption pop" id="${id}" style="top:${layout.captionTop}px;${extraStyle}">${text}</div>`;
-  const xs = layout.chips.map((chip) => chip.x);
-  const ys = layout.chips.map((chip) => chip.y);
-  const strokeBox = layout.linesRunDown
-    ? {
-        left: 40,
-        top: layout.from.y + 20,
-        width: layout.width - 80,
-        height: Math.min(...ys) - layout.from.y - 20,
-      }
-    : {
-        left: layout.from.x + 20,
-        top: Math.min(...ys),
-        width: Math.min(...xs) - layout.from.x - 40,
-        height: Math.max(...ys) + layout.chipSize.height - Math.min(...ys),
-      };
+/** The stage of a cut: every scene, the corner icon. */
+function stageHtmlOf(cut: Cut, layout: Layout): string {
+  const captions = (sceneName: SceneName): string =>
+    cut.captions
+      .map((line, index) =>
+        line.scene === sceneName
+          ? `<div class="at centered caption" id="caption-${index}" style="top:${layout.captionTops[line.isSecond ? 1 : 0]}px;opacity:0">${line.words}</div>`
+          : "",
+      )
+      .join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
   ${familyFontFaceCss(REPOSITORY_ROOT)}
   ${familyStageCss(layout.width, layout.height)}
-  .form { background: #fff; border-radius: 20px; padding: 26px 30px 30px; box-shadow: 0 24px 60px rgba(40, 36, 28, .18); font-family: system-ui, sans-serif; color: #222; }
-  .form-title { font-size: 28px; font-weight: 700; margin-bottom: 18px; }
-  .form-label { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
-  .field { display: flex; align-items: center; height: 58px; padding: 0 16px; border: 2px solid #2e3a35; border-radius: 10px; font-size: 24px; }
-  .typed { white-space: nowrap; overflow: hidden; width: ${TYPED_WIDTH_PIXELS}px; font-family: "Family Inter", sans-serif; }
-  .caret { width: 2px; height: 30px; margin-left: 2px; background: #222; }
-  .form-button { margin-top: 20px; height: 56px; border-radius: 10px; background: #c0623a; color: #fff; font-size: 22px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
-  .filled { background: #e8f0fe; }
-  .ghost-title { margin: 20px 0 10px; font-size: 18px; font-weight: 600; color: ${familyColors.muted}; }
-  .ghost { display: flex; align-items: center; gap: 16px; height: 56px; margin-bottom: 12px; padding: 0 16px; border: 2px dashed ${familyColors.muted}; border-radius: 10px; font-size: 24px; }
-  .ghost-label { width: 96px; font-size: 20px; color: ${familyColors.muted}; }
-  .lines path { fill: none; stroke: ${familyColors.muted}; stroke-width: 4; stroke-dasharray: 100 100; stroke-dashoffset: 100; stroke-linecap: butt; }
-  .chip { background: #fff; border-radius: 16px; padding: 12px 20px; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); }
-  .chip-name { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; }
-  .chip-kind { font-size: 18px; font-weight: 500; color: ${familyColors.muted}; }
-  .tag { right: 18px; top: 18px; width: 96px; height: 40px; border-radius: 999px; display: grid; place-content: center; font-size: 22px; font-weight: 800; }
-  .got { background: ${familyColors.hairline}; color: ${familyColors.ink}; }
-  .held { background: ${ACCENT_COLOR}; color: #fff; }
+  .caption { ${cut.upright ? "font-size: 50px; padding: 0; white-space: nowrap;" : ""} }
+  .form { background: #fff; border-radius: 22px; padding: 30px; box-shadow: 0 24px 60px rgba(40, 36, 28, .18); }
+  .field { display: flex; align-items: center; height: 76px; padding: 0 20px; border: 3px solid #2e3a35; border-radius: 12px; font-size: 32px; font-weight: 500; }
+  .typed { white-space: nowrap; overflow: hidden; width: ${TYPED_WIDTH_PIXELS}px; }
+  .caret { width: 3px; height: 40px; margin-left: 2px; background: #222; }
+  .form-button { position: relative; margin-top: 18px; height: 70px; border-radius: 12px; overflow: hidden; background: #c0623a; color: #fff; font-size: 32px; font-weight: 700; display: grid; place-content: center; }
+  .thanks { inset: 0; display: grid; place-content: center; background: #2e3a35; }
+  ${cut.upright ? "" : ".form { display: flex; gap: 16px; padding: 22px; } .field { flex: 1; } .form-button { width: 220px; height: 76px; margin-top: 0; }"}
+  .lines path { fill: none; stroke: ${familyColors.ink}; stroke-width: 6; stroke-dasharray: 100 100; stroke-dashoffset: 100; }
+  .tracker { display: flex; align-items: center; justify-content: space-between; padding: 0 26px; border-radius: 18px; background: #fff; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); font-size: 36px; font-weight: 800; letter-spacing: -0.01em; }
+  .got { color: #b3261e; font-size: 28px; font-weight: 700; opacity: 0; }
+  .pointer { position: absolute; left: 0; top: 0; opacity: 0; z-index: 10; }
+  .pointer svg { display: block; width: 48px; height: 66px; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .35)); }
 </style></head><body>
   ${cornerIconHtml(BRAND)}
-
-  <div class="scene" id="leak">
-    ${caption("leak-question", "You haven\u2019t pressed Submit.")}
-    ${caption("leak-answer", "They already have your email.")}
+  <div class="scene" id="leak">${captions("leak")}
+    ${trackersHtml("leak", layout, cut.saysInWords)}
     ${formHtml("leak", layout)}
-    ${sendsHtml("leak", layout)}
-    <div class="at centered sub pop" id="leak-sub" style="top:${layout.subTop}px">A study saw it on 2,950 of the top 100,000 sites.<br><span style="font-size:.8em">Leaky Forms, USENIX Security 2022</span></div>
   </div>
-
-  <div class="scene" id="swap">
-    ${formHtml("swap", layout)}
-    ${sendsHtml("swap", layout)}
-    ${heldTagsHtml(layout)}
-    ${stoppedSendsHtml(layout)}
-    ${subtractStrokeHtml("swap-stroke", BRAND, strokeBox)}
-    ${caption("swap-caption", "Type freely. Send when you mean it.")}
-    <div class="at centered sub pop" id="swap-sub" style="top:${layout.subTop}px">Held until you press Submit. Then the site works as usual.</div>
+  <div class="scene" id="hold">${captions("hold")}
+    ${trackersHtml("hold", layout, cut.saysInWords)}
+    ${formHtml("hold", layout)}
+    ${subtractStrokeHtml("hold-stroke", BRAND, layout.linesBox)}
+    ${
+      cut.note === null
+        ? ""
+        : `<div class="at window" id="hold-note" style="left:${(layout.width - NOTE_WIDTH_PIXELS) / 2}px;top:${layout.noteTop}px;width:${NOTE_WIDTH_PIXELS}px;border-radius:20px;opacity:0"><img src="${dataAddressOf(shots.note, "image/png")}" style="display:block;width:100%" alt=""></div>`
+    }
   </div>
-
-  ${
-    upright
-      ? ""
-      : `<div class="scene" id="hidden">
-    ${caption("hidden-question", "Chrome fills in fields you can\u2019t see.")}
-    ${caption("hidden-answer", "Not Sent Yet empties them.")}
-    <div class="at form" style="left:110px;top:176px;width:470px">
-      <div class="form-title">Win a year of yarn</div>
-      <div class="form-label">Email address</div>
-      <div class="field filled"><span class="hidden-value">${DEMO_EMAIL}</span></div>
-      <div class="ghost-title">Hidden by the page</div>
-      <div class="ghost"><span class="ghost-label">Phone</span><span id="hidden-phone"><span class="ghost-value">(202) 555-0143</span></span></div>
-      <div class="ghost"><span class="ghost-label">Address</span><span id="hidden-address"><span class="ghost-value">1 Main St</span></span></div>
-    </div>
-    ${subtractStrokeHtml("hidden-stroke", BRAND, { left: 130, top: 370, width: 430, height: 180 })}
-    <div class="at window pop" id="hidden-note" style="left:640px;top:250px;width:560px"><img src="${dataAddressOf(shots.hiddenNote, "image/png")}" style="display:block;width:100%" alt=""></div>
-    <div class="at centered sub pop" id="hidden-sub" style="top:600px">Put them back in one click. Sign-in fields are left alone.</div>
+  <div class="scene" id="send">${captions("send")}
+    ${formHtml("send", layout)}
+    <div class="pointer" id="pointer"><div id="pointer-press">${pointerSvg}</div></div>
   </div>
-
-  <div class="scene" id="note">
-    ${caption("note-caption", "It says what it held.")}
-    <div class="at window pop" id="note-page" style="left:${(layout.width - PAGE_WIDTH_PIXELS) / 2}px;top:170px;width:${PAGE_WIDTH_PIXELS}px"><img id="note-picture" src="${dataAddressOf(shots.pageWithNote, "image/png")}" style="display:block;width:100%" alt=""></div>
-  </div>
-
-  <div class="scene" id="control">
-    <div class="at" style="left:80px;top:200px;width:470px">
-      <div class="caption pop" id="control-caption" style="padding:0">See who wanted it.</div>
-      <div class="sub pop" id="control-sub" style="padding:0;margin-top:28px">Pause any site in one click.</div>
-      <div class="sub pop" id="control-sites" style="padding:0;margin-top:14px">Works on every site, beside your ad blocker.</div>
-    </div>
-    <div class="at" id="control-camera" style="left:${1280 - 80 - POPUP_WIDTH_PIXELS}px;top:140px;width:${POPUP_WIDTH_PIXELS}px;height:${POPUP_SHOWN_PIXELS}px"><div class="window pop" id="control-popup" style="height:100%"><img src="${dataAddressOf(shots.popup, "image/png")}" style="display:block;width:100%" alt=""></div></div>
-  </div>`
-  }
-
-  ${endCardHtml(BRAND, upright)}
-
+  ${endCardHtml(BRAND, cut.upright)}
   <div class="at" style="left:0;right:0;bottom:0;height:10px;background:${ACCENT_COLOR};z-index:20"></div>
 </body></html>`;
 }
 
-/** The email being typed, its caret moving along: revealed a letter at a time from one time to another. */
-function typedAnimation(
+/** How long a line takes to reach its tracker, and the form to move over, in seconds. */
+const LINE_SECONDS = 0.7;
+const FORM_MOVE_SECONDS = 0.6;
+
+/** A line drawing itself from the form, all the way or part of it (in percent). */
+function lineDrawn(
   selector: string,
-  startSeconds: number,
-  endSeconds: number,
+  atSeconds: number,
+  seconds: number,
+  percent = 100,
 ): StageAnimation {
   return {
     selector,
     keyframes: [
+      { at: atSeconds, strokeDashoffset: 100, easing: "ease-in-out" },
+      { at: atSeconds + seconds, strokeDashoffset: 100 - percent },
+    ],
+  };
+}
+
+/** Every animation of a cut. */
+function animationsOf(cut: Cut, layout: Layout): StageAnimation[] {
+  const { totalSeconds, starts } = cut;
+  const alone = `translate(${layout.formAloneShift.x}px, ${layout.formAloneShift.y}px)`;
+  const animations: StageAnimation[] = [
+    cornerIconShown(starts.close),
+    ...SCENE_NAMES.map((name) =>
+      shownPlainly(`#${name}`, starts[name], endOf(cut, name), totalSeconds),
+    ),
+    ...cut.captions.map((line, index) =>
+      shownPlainly(`#caption-${index}`, line.from, line.until, totalSeconds),
+    ),
+    {
+      selector: "#leak-typed",
+      keyframes: [
+        { at: cut.typed[0], width: "0px", easing: `steps(${DEMO_EMAIL.length}, end)` },
+        { at: cut.typed[1], width: `${TYPED_WIDTH_PIXELS}px` },
+      ],
+    },
+  ];
+  // The form moves up, then the trackers are there, then each line reaches one.
+  if (cut.trackersArrive !== null) {
+    animations.push(
       {
-        at: startSeconds,
-        width: "0px",
-        easing: `steps(${DEMO_EMAIL.length}, end)`,
+        selector: "#leak-form",
+        keyframes: [
+          { at: cut.trackersArrive, transform: alone, easing: easings.glide },
+          { at: cut.trackersArrive + FORM_MOVE_SECONDS, transform: "none" },
+        ],
       },
-      { at: endSeconds, width: `${TYPED_WIDTH_PIXELS}px` },
-    ],
-  };
-}
-
-/** A line drawing itself from the field to its chip. */
-function lineDrawn(selector: string, atSeconds: number, seconds = 0.4): StageAnimation {
-  return {
-    selector,
-    keyframes: [
-      { at: atSeconds, strokeDashoffset: 100, easing: "ease-out" },
-      { at: atSeconds + seconds, strokeDashoffset: 0 },
-    ],
-  };
-}
-
-/** A line already drawn, for a scene that starts with the sends under way. */
-function lineShown(selector: string): StageAnimation {
-  return { selector, keyframes: [{ at: 0, strokeDashoffset: 0 }] };
-}
-
-/** Every animation of a cut. A scene's moments are seconds of the time it is written for. */
-function animationsOf(cut: Cut): StageAnimation[] {
-  const animations: StageAnimation[] = [];
-  const closeStart = cut.sceneSeconds.close?.[0] ?? cut.totalSeconds;
-  animations.push(cornerIconShown(closeStart));
-  for (const sceneName of SCENE_NAMES) {
-    const sceneTimes = cut.sceneSeconds[sceneName];
-    if (sceneTimes === undefined) continue;
-    const [startSeconds, endSeconds] = sceneTimes;
-    const pace = (endSeconds - startSeconds) / WRITTEN_SECONDS[sceneName];
-    const at = (writtenSeconds: number): number => startSeconds + writtenSeconds * pace;
-    animations.push(sceneShown(`#${sceneName}`, startSeconds, endSeconds, cut.totalSeconds));
-    if (sceneName === "leak") {
-      animations.push(typedAnimation("#leak-typed", at(0.2), at(2)));
-      // Each send at least six frames after the last, so they read as a sequence.
-      const sendGap = Math.max(8 / 30, 0.36 * pace);
-      const sendAt = (chipIndex: number): number => at(0.9) + chipIndex * sendGap;
-      COMPANIES.forEach((_company, chipIndex) => {
-        animations.push(lineDrawn(`#leak-line-${chipIndex}`, sendAt(chipIndex) - 0.3 * pace));
-        animations.push(
-          poppedIn(`#leak-chip-${chipIndex}`, sendAt(chipIndex), "translateX(30px) scale(.94)"),
-        );
-      });
-      const answerAt = sendAt(COMPANIES.length) + 0.2 * pace;
-      animations.push(shownUntil("#leak-question", startSeconds, answerAt));
-      animations.push(slammedIn("#leak-answer", answerAt));
-      animations.push(poppedIn("#leak-sub", answerAt + 0.7 * pace));
-    }
-    if (sceneName === "swap") {
-      const subtractAt = at(SWAP_MOMENTS.subtract);
-      COMPANIES.forEach((_company, chipIndex) => {
-        animations.push(lineShown(`#swap-line-${chipIndex}`));
-      });
-      // The sends are cut in two and fall; the "Held" tags fly in onto the companies.
-      animations.push(...subtractAnimations("swap-stroke", subtractAt, ["#swap-lines"]));
-      animations.push(
-        flownIn("#swap-held", at(SWAP_MOMENTS.after), "translate(0, -120px) scale(1.12)"),
-      );
-      // The caption slams down in the frame the tags land.
-      const landsAt = at(SWAP_MOMENTS.after) + FLY_IN_SECONDS;
-      animations.push(slammedIn("#swap-caption", landsAt - SLAM_SECONDS));
-      animations.push(poppedIn("#swap-sub", at(SWAP_MOMENTS.sub)));
-      // The bar lands with the tags; the next sends run into it and stop.
-      animations.push(poppedIn("#swap-bar", at(SWAP_MOMENTS.after), "scale(.2)"));
-      animations.push({
-        selector: ".try",
-        keyframes: SWAP_MOMENTS.tries.flatMap((tryAt) => [
-          { at: at(tryAt), strokeDashoffset: 100, opacity: 1, easing: "ease-in" },
-          { at: at(tryAt + 0.5), strokeDashoffset: 0, opacity: 1, easing: "linear" },
-          { at: at(tryAt + 1.1), strokeDashoffset: 0, opacity: 1, easing: "linear" },
-          { at: at(tryAt + 1.4), strokeDashoffset: 0, opacity: 0, easing: "linear" },
-        ]),
-      });
-      animations.push({
-        selector: "#swap-bar",
-        keyframes: SWAP_MOMENTS.tries.flatMap((tryAt) => [
-          { at: at(tryAt + 0.5), filter: "brightness(1)" },
-          { at: at(tryAt + 0.6), filter: "brightness(1.6)" },
-          { at: at(tryAt + 0.9), filter: "brightness(1)" },
-        ]),
-      });
-    }
-    if (sceneName === "hidden") {
-      const subtractAt = at(HIDDEN_MOMENTS.subtract);
-      animations.push(shownUntil("#hidden-question", startSeconds, subtractAt));
-      for (const selector of [".hidden-value", ".ghost-value"]) {
-        animations.push(shownOnCut(selector, at(HIDDEN_MOMENTS.filled)));
-      }
-      animations.push(
-        ...subtractAnimations("hidden-stroke", subtractAt, ["#hidden-phone", "#hidden-address"]),
-      );
-      animations.push(slammedIn("#hidden-answer", subtractAt + 0.3));
-      animations.push(
-        poppedIn("#hidden-note", at(HIDDEN_MOMENTS.note), "translateY(60px) scale(.94)"),
-      );
-      animations.push(poppedIn("#hidden-sub", at(HIDDEN_MOMENTS.sub)));
-    }
-    if (sceneName === "note") {
-      animations.push(shownOnCut("#note-caption", startSeconds));
-      animations.push(poppedIn("#note-page", at(0.4), "translateY(60px) scale(.94)"));
-      animations.push(cameraMovedIn("#note-picture", at(1.8), at(3.6), { x: 100, y: 100 }, 1.5));
-    }
-    if (sceneName === "control") {
-      animations.push(shownOnCut("#control-caption", startSeconds));
-      animations.push(poppedIn("#control-popup", at(0.4), "translateY(60px) scale(.94)"));
-      animations.push(cameraMovedIn("#control-camera", at(1), at(2.2), { x: 100, y: 50 }, 1.3));
-      animations.push(poppedIn("#control-sub", at(2.6)));
-      animations.push(poppedIn("#control-sites", at(4.2)));
-    }
-    if (sceneName === "close") {
-      animations.push(...endCardAnimations(startSeconds, BRAND.detail !== null));
-    }
+      shownOnCut("#leak-trackers", cut.trackersArrive + FORM_MOVE_SECONDS),
+    );
   }
+  cut.lines.forEach((lineAt, index) => {
+    animations.push(
+      lineDrawn(`#leak-line-${index}`, lineAt, LINE_SECONDS),
+      shownOnCut(`#leak-got-${index}`, lineAt + LINE_SECONDS),
+    );
+  });
+  // The same moment again, held: the lines get part of the way and are cut.
+  animations.push(
+    lineDrawn(".hold-line", cut.linesAgain, cut.blade - cut.linesAgain, 75),
+    ...subtractAnimations("hold-stroke", cut.blade, ["#hold-lines"]),
+  );
+  if (cut.note !== null) {
+    animations.push(poppedIn("#hold-note", cut.note, "translateY(40px)"));
+  }
+  // The pointer goes to Submit and presses it, and the form goes through.
+  const { pressAt, formAloneShift } = layout;
+  const button = { x: pressAt.x + formAloneShift.x, y: pressAt.y + formAloneShift.y };
+  animations.push(
+    { selector: "#send-form", keyframes: [{ at: 0, transform: alone }] },
+    pointerPath("#pointer", [
+      { at: starts.send, x: button.x + 110, y: button.y + 210, shown: true },
+      { at: cut.press - 0.3, ...button, shown: true },
+    ]),
+    pointerPresses("#pointer-press", [cut.press]),
+    shownOnCut("#send-thanks", cut.press + 0.2),
+    ...endCardAnimations(starts.close, BRAND.detail !== null),
+  );
   return animations;
 }
 
-/** Shows an element at once from one time and hides it at once at another. */
-function shownUntil(selector: string, startSeconds: number, endSeconds: number): StageAnimation {
-  return {
-    selector,
-    keyframes: [
-      ...(startSeconds > 0 ? [{ at: startSeconds - 0.001, opacity: 0 }] : []),
-      { at: startSeconds, opacity: 1 },
-      { at: endSeconds - 0.001, opacity: 1 },
-      { at: endSeconds, opacity: 0 },
-    ],
-  };
-}
-
-/** Save two stills of every scene of a cut. */
+/** Save a still of every second of a cut. */
 async function saveStills(cut: Cut, filming: Filming, stillsFolder: string): Promise<void> {
   mkdirSync(stillsFolder, { recursive: true });
-  const moments = SCENE_NAMES.flatMap((sceneName) => {
-    const sceneTimes = cut.sceneSeconds[sceneName];
-    if (sceneTimes === undefined) return [];
-    const [startSeconds, endSeconds] = sceneTimes;
-    return [
-      { name: `${sceneName}-a`, seconds: startSeconds + (endSeconds - startSeconds) * 0.3 },
-      { name: `${sceneName}-b`, seconds: endSeconds - 0.3 },
-    ];
-  });
-  const pictures = await stills(
-    filming,
-    moments.map((moment) => moment.seconds),
-  );
-  pictures.forEach((picture, pictureIndex) => {
-    const moment = moments[pictureIndex];
-    if (moment !== undefined) {
-      writeFileSync(join(stillsFolder, `${cut.fileName}-${moment.name}.png`), picture);
-    }
+  const moments = Array.from({ length: cut.totalSeconds }, (_, second) => second + 0.5);
+  const pictures = await stills(filming, moments);
+  pictures.forEach((picture, second) => {
+    const number = String(second).padStart(2, "0");
+    writeFileSync(join(stillsFolder, `${cut.fileName}-${number}.png`), picture);
   });
 }
 
 for (const cut of [TRAILER_CUT, SHORT_CUT, UPRIGHT_CUT]) {
+  requireTimeToRead(cut);
   const layout = cut.upright ? UPRIGHT_LAYOUT : WIDE_LAYOUT;
   const filming: Filming = {
-    stageHtml: stageHtmlOf(layout, cut.upright),
-    animations: animationsOf(cut),
+    stageHtml: stageHtmlOf(cut, layout),
+    animations: animationsOf(cut, layout),
     totalSeconds: cut.totalSeconds,
     framesPerSecond: 30,
     scale: cut.scale,
