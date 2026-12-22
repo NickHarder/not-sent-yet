@@ -1,16 +1,27 @@
 /**
- * The content script, in the extension's own world in every frame. It reads the settings, tells
- * the service worker the page started, and watches the fields itself (its trusted-event checks
- * can't be fooled by the page) so the service worker can set network rules for what is typed and
- * remove them when the form is sent. It passes the page guard's hold reports on, and in the top
- * frame shows the page note when the service worker asks.
+ * The content script, in the extension's own world in every frame. It reads the settings and
+ * passes them to the page guard, watches the fields itself (its trusted-event checks can't be
+ * fooled by the page) so the service worker can set network rules for what is typed and remove
+ * them when the form is sent, and passes the guard's reports on. In the top frame it shows the
+ * page note and answers the popup. A page where nothing is typed or held sends nothing.
  */
-import { SETTINGS_KEY, settingsFrom } from "./core/settings.ts";
+import { type DetailKind, LONGEST_SEARCHED } from "./core/disguises.ts";
+import { SETTINGS_KEY, type Settings, settingsFrom } from "./core/settings.ts";
 import { isInSite } from "./core/sites.ts";
 import { pageNoteWords } from "./core/wording.ts";
-import { type ContentMessage, heldMessageFrom, showNoteMessageFrom } from "./messages.ts";
+import {
+  type ContentMessage,
+  type HeldMessage,
+  heldMessageFrom,
+  isStatusRequest,
+  LONGEST_VALUE,
+  type PageStatus,
+  showNoteMessageFrom,
+  type TypedMessage,
+} from "./messages.ts";
 import { EVERY_FORM_KEY, watchFields } from "./page/field-watcher.ts";
-import { HELD_EVENT } from "./page/guard.ts";
+import type { GuardSettings } from "./page/guard.ts";
+import { openContentEnd } from "./page/guard-channel.ts";
 import { showPageNote } from "./page/page-note.ts";
 
 /**
@@ -20,87 +31,213 @@ import { showPageNote } from "./page/page-note.ts";
  */
 const SEND_EVERY_MILLISECONDS = 120;
 
-/** Send a message to the service worker, ignoring a worker that is restarting. */
+/** How long holds after the first are gathered before they are sent on, in milliseconds. */
+const GATHER_HELD_MILLISECONDS = 400;
+
+/** Most fields held at once: Chrome allows an extension only so many network rules. */
+const MOST_FIELDS = 60;
+
+const isTopFrame = window === window.top;
+
+/** Whether anything was sent for the service worker to forget when the page goes. */
+let hasSent = false;
+
+/** Send a message to the service worker, ignoring one that is restarting or was updated. */
 function send(message: ContentMessage): void {
-  chrome.runtime.sendMessage(message).catch(() => undefined);
+  hasSent = true;
+  try {
+    chrome.runtime.sendMessage(message).catch(() => undefined);
+  } catch {
+    // The extension was updated or removed under this page.
+  }
 }
 
-/** A field's sending: when its value was last sent, and a value waiting to be sent. */
+/** One field's unsent value, and when it was last passed on. */
 interface FieldSending {
+  message: TypedMessage;
   lastSentAt: number;
-  waiting: { readonly formKey: string; readonly timer: number } | null;
+  timer: number | null;
 }
 
-async function start(): Promise<void> {
-  const stored = await chrome.storage.local.get(SETTINGS_KEY);
-  const settings = settingsFrom(stored[SETTINGS_KEY]);
-  const isPaused =
-    !settings.isOn || settings.pausedSites.some((site) => isInSite(location.hostname, site));
-  send({ type: "page-start", isPaused });
-  if (isPaused) {
+/** The fields with unsent typing, by key. */
+const sendings = new Map<string, FieldSending>();
+
+/** Pass a field's value on now. */
+function sendField(sending: FieldSending): void {
+  window.clearTimeout(sending.timer ?? undefined);
+  sending.timer = null;
+  sending.lastSentAt = Date.now();
+  send(sending.message);
+}
+
+/** Pass a field's new value on, soon. */
+function fieldTyped(fieldKey: string, formKey: string, kind: DetailKind, value: string): void {
+  // Only details that trackers hash are needed whole.
+  const longest = kind === "text" || kind === "password" ? LONGEST_SEARCHED : LONGEST_VALUE;
+  const message: TypedMessage = {
+    type: "typed",
+    fieldKey,
+    formKey,
+    kind,
+    value: value.trim().slice(0, longest),
+  };
+  const sending = sendings.get(fieldKey);
+  if (sending === undefined) {
+    if (sendings.size >= MOST_FIELDS) {
+      return;
+    }
+    const first = { message, lastSentAt: 0, timer: null };
+    sendings.set(fieldKey, first);
+    sendField(first);
     return;
   }
-
-  const sendings = new Map<string, FieldSending>();
-  watchFields(window, {
-    typed: (fieldKey, formKey, kind, value, isSettled) => {
-      const sending = sendings.get(fieldKey) ?? { lastSentAt: 0, waiting: null };
-      sendings.set(fieldKey, sending);
-      if (sending.waiting !== null) {
-        window.clearTimeout(sending.waiting.timer);
-        sending.waiting = null;
-      }
-      const sendNow = (): void => {
-        sending.waiting = null;
-        sending.lastSentAt = Date.now();
-        send({ type: "typed", fieldKey, formKey, kind, value });
-      };
-      const wait = sending.lastSentAt + SEND_EVERY_MILLISECONDS - Date.now();
-      if (wait <= 0 || isSettled) {
-        sendNow();
-      } else {
-        sending.waiting = { formKey, timer: window.setTimeout(sendNow, wait) };
-      }
-    },
-    submitted: (formKey) => {
-      for (const sending of sendings.values()) {
-        if (
-          sending.waiting !== null &&
-          (formKey === EVERY_FORM_KEY || sending.waiting.formKey === formKey)
-        ) {
-          window.clearTimeout(sending.waiting.timer);
-          sending.waiting = null;
-        }
-      }
-      send({ type: "released", formKey });
-    },
-  });
-
-  document.addEventListener(HELD_EVENT, (event) => {
-    if (!(event instanceof CustomEvent) || typeof event.detail !== "string") {
-      return;
-    }
-    let report: unknown;
-    try {
-      report = JSON.parse(event.detail);
-    } catch {
-      return;
-    }
-    const held = heldMessageFrom(report);
-    if (held !== null) {
-      send(held);
-    }
-  });
-
-  if (window === window.top) {
-    chrome.runtime.onMessage.addListener((raw) => {
-      const note = showNoteMessageFrom(raw);
-      if (note !== null) {
-        showPageNote(document, pageNoteWords(note.kind, note.company));
-      }
-      return false;
-    });
+  if (sending.message.value === message.value && sending.message.kind === kind) {
+    return;
+  }
+  sending.message = message;
+  if (sending.timer === null) {
+    const wait = sending.lastSentAt + SEND_EVERY_MILLISECONDS - Date.now();
+    sending.timer = window.setTimeout(() => sendField(sending), Math.max(0, wait));
   }
 }
 
-void start();
+/** Release a form's fields, or every field for `*`. */
+function releaseForm(formKey: string): void {
+  let isHolding = false;
+  for (const [fieldKey, sending] of sendings) {
+    if (formKey === EVERY_FORM_KEY || sending.message.formKey === formKey) {
+      window.clearTimeout(sending.timer ?? undefined);
+      sendings.delete(fieldKey);
+      isHolding = true;
+    }
+  }
+  if (isHolding) {
+    send({ type: "released", formKey });
+  }
+}
+
+/** Holds waiting to be sent on together, by what they say. */
+const waitingHolds = new Map<string, HeldMessage>();
+let heldTimer: number | null = null;
+
+/** Send the waiting holds on, and wait for more. */
+function sendHolds(): void {
+  heldTimer = null;
+  if (waitingHolds.size === 0) {
+    return;
+  }
+  for (const held of waitingHolds.values()) {
+    send(held);
+  }
+  waitingHolds.clear();
+  heldTimer = window.setTimeout(sendHolds, GATHER_HELD_MILLISECONDS);
+}
+
+/** Pass a report from the page guard on: the first at once, the rest gathered. */
+function reportHeld(report: unknown): void {
+  const held = heldMessageFrom(report);
+  if (held === null) {
+    return;
+  }
+  const key = [held.kind, held.how, held.company, held.site].join("\n");
+  const count = (waitingHolds.get(key)?.count ?? 0) + 1;
+  waitingHolds.set(key, { ...held, count });
+  if (heldTimer === null) {
+    sendHolds();
+  }
+}
+
+/** The hosts this frame sits in: its own, and those of the pages around it. */
+const frameHosts = [
+  location.hostname,
+  ...Array.from(location.ancestorOrigins, (origin) => URL.parse(origin)?.hostname ?? ""),
+];
+
+/** Whether typing is held in this frame with these settings: pausing a site pauses its frames. */
+function isActiveWith(settings: Settings): boolean {
+  return (
+    settings.isOn &&
+    !settings.pausedSites.some((site) => frameHosts.some((host) => isInSite(host, site)))
+  );
+}
+
+// Before anything else, while none of the page's scripts can have run.
+const guard = openContentEnd(reportHeld);
+let startedAt = Date.now();
+// Until the settings are read, typing counts; a paused page drops it then.
+let isActive = true;
+let isStrict = false;
+
+/** Take on the settings, at the start or when they change. */
+function applySettings(settings: Settings): void {
+  const wasActive = isActive;
+  const wasStrict = isStrict;
+  isActive = isActiveWith(settings);
+  isStrict = settings.isStrict;
+  const guardSettings: GuardSettings = { isActive, isStrict };
+  guard.sendSettings(guardSettings);
+  if (!isActive) {
+    releaseForm(EVERY_FORM_KEY);
+  }
+  if (isTopFrame && isActive !== wasActive) {
+    send({ type: "active", isActive });
+  }
+  if (isActive && isStrict !== wasStrict) {
+    sendings.forEach(sendField);
+  }
+}
+
+watchFields(window, {
+  typed: (fieldKey, formKey, kind, value) => {
+    if (isActive) {
+      fieldTyped(fieldKey, formKey, kind, value);
+    }
+  },
+  settled: (fieldKey) => {
+    const sending = sendings.get(fieldKey);
+    if (sending !== undefined && sending.timer !== null) {
+      sendField(sending);
+    }
+  },
+  pressed: releaseForm,
+  submitted: releaseForm,
+});
+
+void chrome.storage.local.get(SETTINGS_KEY).then((stored) => {
+  applySettings(settingsFrom(stored[SETTINGS_KEY]));
+});
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "local" && changes[SETTINGS_KEY] !== undefined) {
+    applySettings(settingsFrom(changes[SETTINGS_KEY].newValue));
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  if (isTopFrame && hasSent) {
+    send({ type: "gone" });
+  } else if (sendings.size > 0) {
+    send({ type: "released", formKey: EVERY_FORM_KEY });
+  }
+});
+window.addEventListener("pageshow", (event) => {
+  // Back from Chrome's page cache, with the typing still in its fields.
+  if (event.persisted) {
+    startedAt = Date.now();
+    sendings.forEach(sendField);
+  }
+});
+
+if (isTopFrame) {
+  chrome.runtime.onMessage.addListener((raw, _sender, respond) => {
+    if (isStatusRequest(raw)) {
+      const status: PageStatus = { startedAt, needsReload: isActive && !guard.hasGuard };
+      respond(status);
+      return false;
+    }
+    const note = showNoteMessageFrom(raw);
+    if (note !== null) {
+      showPageNote(document, pageNoteWords(note.kind, note.company));
+    }
+    return false;
+  });
+}

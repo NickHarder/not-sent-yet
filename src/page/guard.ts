@@ -2,27 +2,33 @@
  * The page guard: runs in the page's own world before any of its scripts, remembers what the
  * person types, and refuses requests that would carry it to a tracker before they submit. It
  * covers the ways a script sends data with a body (`fetch`, `XMLHttpRequest`, `sendBeacon`,
- * `WebSocket`) and the address of a new image, script or frame. Chrome's network rules, set by the
+ * `fetchLater`, `WebSocket`, a form sent into a frame) and the address of a new image, script or
+ * frame. Chrome's network rules, set by the
  * service worker, catch addresses the guard can't see.
  *
- * A held request fails the way a blocked one does, so the page carries on. Each hold is reported
- * to the content script as a `not-sent-yet:held` event carrying words, never the typed value.
- * Wrapped functions are Proxies of the originals, so they still read as native code.
+ * Requests that couldn't be held, such as the page's own, pass through untouched. A held one fails
+ * the way a blocked one does, so the page carries on. Each hold is reported to the content script
+ * over their private line (`guard-channel.ts`) in words, never the typed value. Wrapped functions
+ * are Proxies of the originals, so they still read as native code.
  */
-import { destinationOf, type Hold, holdFor } from "../core/hold-rules.ts";
+import { holdFor, type Suspect, suspectAt, type TypedMemoryReader } from "../core/hold-rules.ts";
 import { TypedMemory } from "../core/typed-memory.ts";
 import { EVERY_FORM_KEY, watchFields } from "./field-watcher.ts";
+import { openGuardEnd } from "./guard-channel.ts";
 
-/** The event the guard reports a hold with. */
-export const HELD_EVENT = "not-sent-yet:held";
-
-/** How a request was going to leave, for the report. */
-export type Channel = "fetch" | "xhr" | "beacon" | "websocket" | "element";
-
-/** What a hold report carries: words about the hold, never what was typed. */
-export interface HeldReport extends Hold {
-  readonly channel: Channel;
+/** What the content script tells the guard. */
+export interface GuardSettings {
+  /** False once the site is paused or the extension switched off: everything passes. */
+  readonly isActive: boolean;
+  /** Hold from every other site, not only known trackers. */
+  readonly isStrict: boolean;
 }
+
+/** A blank frame asks the page that made it to share its memory with this event. */
+const SHARE_EVENT = "not-sent-yet:share";
+
+/** An address that always fails, so a held request ends in the browser's own network error. */
+const FAILING_ADDRESS = "blob:not-sent-yet";
 
 /** The host the page counts as itself: its own, or its parent's for a blank frame. */
 function pageHostOf(): string {
@@ -34,6 +40,18 @@ function pageHostOf(): string {
   } catch {
     return "";
   }
+}
+
+/** Whether bytes start as gzip does: trackers squeeze large bodies with it. */
+function isGzip(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+/** The bytes of a buffer or a view of one. */
+function bytesOf(body: ArrayBuffer | ArrayBufferView): Uint8Array<ArrayBuffer> {
+  return ArrayBuffer.isView(body)
+    ? new Uint8Array(body.buffer as ArrayBuffer, body.byteOffset, body.byteLength)
+    : new Uint8Array(body);
 }
 
 /** Read a request body that is already text-like; null when it has to be read asynchronously. */
@@ -55,7 +73,8 @@ function syncBodyText(body: unknown): string | null {
     return parts.join("&");
   }
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
-    return new TextDecoder("utf-8", { fatal: false }).decode(body as ArrayBuffer);
+    const bytes = bytesOf(body);
+    return isGzip(bytes) ? null : new TextDecoder().decode(bytes);
   }
   if (body instanceof Blob) {
     return null;
@@ -70,65 +89,88 @@ async function bodyText(body: unknown): Promise<string> {
     return text;
   }
   try {
-    return await (body as Blob).text();
+    const blob = body instanceof Blob ? body : new Blob([bytesOf(body as ArrayBuffer)]);
+    if (isGzip(new Uint8Array(await blob.slice(0, 2).arrayBuffer()))) {
+      return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    }
+    return await blob.text();
   } catch {
     return "";
   }
 }
 
 /** Start the guard in this frame. */
-export function startGuard(isStrict: boolean): void {
+export function startGuard(): void {
   const memory = new TypedMemory();
   const pageHost = pageHostOf();
   const dispatch = EventTarget.prototype.dispatchEvent;
-  const CustomEventKind = CustomEvent;
-  const stringify = JSON.stringify;
+  const attribute = Element.prototype.getAttribute;
+  let settings: GuardSettings = { isActive: true, isStrict: false };
+  const report = openGuardEnd((sent) => {
+    settings = sent as GuardSettings;
+  });
+  const readers = [memory, ...sharedMemories()];
+
+  /** Every memory this frame may look in, read as one. */
+  const typed: TypedMemoryReader = {
+    get isHolding() {
+      return settings.isActive && readers.some((reader) => reader.isHolding);
+    },
+    get isHoldingPassword() {
+      return readers.some((reader) => reader.isHoldingPassword);
+    },
+    findIn(pieces, kinds) {
+      for (const reader of readers) {
+        const found = reader.findIn(pieces, kinds);
+        if (found !== null) {
+          return found;
+        }
+      }
+      return null;
+    },
+  };
+  shareMemory(typed);
 
   watchFields(window, {
-    typed: (fieldKey, formKey, kind, value) => memory.remember(fieldKey, formKey, kind, value),
+    typed: (fieldKey, formKey, kind, value) => {
+      memory.remember(fieldKey, formKey, kind, value);
+      guardSetAttribute();
+    },
     submitted: (formKey) => (formKey === EVERY_FORM_KEY ? memory.clear() : memory.release(formKey)),
   });
 
-  /** Decide on a request; report and return true when it is held. */
-  const isHeld = (address: string, body: string, channel: Channel): boolean => {
-    const destination = destinationOf(address, location.href);
-    if (destination === null) {
-      return false;
-    }
-    const hold = holdFor(destination, pageHost, [destination.href, body], memory, isStrict);
-    if (hold === null) {
-      return false;
-    }
-    const report: HeldReport = { ...hold, channel };
-    dispatch.call(document, new CustomEventKind(HELD_EVENT, { detail: stringify(report) }));
-    return true;
-  };
+  /** A request to an address, if it could be held. */
+  const suspect = (address: string): Suspect | null =>
+    typed.isHolding ? suspectAt(address, location.href, pageHost, typed, settings.isStrict) : null;
 
-  /** The address of what `fetch` was given. */
-  const addressOfFetchInput = (input: unknown): string => {
-    if (input instanceof Request) {
-      return input.url;
+  /** Decide on a suspect request; report and return true when it is held. */
+  const isHeld = (request: Suspect, body: string): boolean => {
+    const hold = holdFor(request, body, typed);
+    if (hold !== null) {
+      report(hold);
     }
-    return input instanceof URL ? input.href : String(input);
+    return hold !== null;
   };
 
   window.fetch = new Proxy(window.fetch, {
     apply(original, thisArgument, argumentList: unknown[]) {
-      if (!memory.isHolding) {
+      const [input, init] = argumentList as [unknown, RequestInit | undefined];
+      const isRequest = input instanceof Request;
+      const request = typed.isHolding ? suspect(isRequest ? input.url : String(input)) : null;
+      if (request === null) {
         return Reflect.apply(original, thisArgument, argumentList);
       }
-      const [input, init] = argumentList as [unknown, RequestInit | undefined];
       return (async () => {
         let body = "";
         if (init?.body !== undefined && init.body !== null) {
           body = await bodyText(init.body);
-        } else if (input instanceof Request && input.body !== null) {
+        } else if (isRequest && input.body !== null && !input.bodyUsed) {
           body = await input
             .clone()
             .text()
             .catch(() => "");
         }
-        if (isHeld(addressOfFetchInput(input), body, "fetch")) {
+        if (isHeld(request, body)) {
           throw new TypeError("Failed to fetch");
         }
         return Reflect.apply(original, thisArgument, argumentList) as Promise<Response>;
@@ -136,62 +178,58 @@ export function startGuard(isStrict: boolean): void {
     },
   });
 
-  const requestAddresses = new WeakMap<XMLHttpRequest, string>();
+  /** What `open` was given, for `send`. */
+  const opened = new WeakMap<XMLHttpRequest, { address: string; isAsync: boolean }>();
   const xhrPrototype = XMLHttpRequest.prototype;
-  xhrPrototype.open = new Proxy(xhrPrototype.open, {
+  const originalOpen = xhrPrototype.open;
+  xhrPrototype.open = new Proxy(originalOpen, {
     apply(original, request: XMLHttpRequest, argumentList: unknown[]) {
-      requestAddresses.set(request, String(argumentList[1]));
+      opened.set(request, {
+        address: String(argumentList[1]),
+        isAsync: argumentList.length < 3 || Boolean(argumentList[2]),
+      });
       return Reflect.apply(original, request, argumentList);
     },
   });
-  /** Fail a held request the way a network error does. */
-  const failRequest = (request: XMLHttpRequest): void => {
-    setTimeout(() => {
-      dispatch.call(request, new ProgressEvent("error"));
-      dispatch.call(request, new ProgressEvent("loadend"));
-    }, 0);
-  };
   xhrPrototype.send = new Proxy(xhrPrototype.send, {
-    apply(original, request: XMLHttpRequest, argumentList: unknown[]) {
-      if (!memory.isHolding) {
-        return Reflect.apply(original, request, argumentList);
+    apply(original, xhr: XMLHttpRequest, argumentList: unknown[]) {
+      const { address, isAsync } = opened.get(xhr) ?? { address: "", isAsync: true };
+      const request = suspect(address);
+      if (request === null) {
+        return Reflect.apply(original, xhr, argumentList);
       }
-      const address = requestAddresses.get(request) ?? "";
-      const text = syncBodyText(argumentList[0]);
-      if (text !== null) {
-        if (isHeld(address, text, "xhr")) {
-          failRequest(request);
-          return undefined;
-        }
-        return Reflect.apply(original, request, argumentList);
-      }
-      void bodyText(argumentList[0]).then((blobText) => {
-        if (isHeld(address, blobText, "xhr")) {
-          failRequest(request);
+      /** Send, or fail with the browser's own error, thrown or as events, when held. */
+      const decide = (body: string): void => {
+        if (isHeld(request, body)) {
+          originalOpen.call(xhr, "GET", FAILING_ADDRESS, isAsync);
+          Reflect.apply(original, xhr, []);
         } else {
-          Reflect.apply(original, request, argumentList);
+          Reflect.apply(original, xhr, argumentList);
         }
-      });
+      };
+      const text = syncBodyText(argumentList[0]);
+      if (text === null && isAsync) {
+        void bodyText(argumentList[0]).then(decide);
+      } else {
+        decide(text ?? "");
+      }
       return undefined;
     },
   });
 
   if (typeof navigator.sendBeacon === "function") {
-    const originalBeacon = navigator.sendBeacon;
-    Navigator.prototype.sendBeacon = new Proxy(originalBeacon, {
+    Navigator.prototype.sendBeacon = new Proxy(navigator.sendBeacon, {
       apply(original, thisArgument, argumentList: unknown[]) {
-        if (!memory.isHolding) {
+        const request = suspect(String(argumentList[0]));
+        if (request === null) {
           return Reflect.apply(original, thisArgument, argumentList);
         }
-        const address = String(argumentList[0]);
         const text = syncBodyText(argumentList[1]);
         if (text !== null) {
-          return isHeld(address, text, "beacon")
-            ? true
-            : Reflect.apply(original, thisArgument, argumentList);
+          return isHeld(request, text) || Reflect.apply(original, thisArgument, argumentList);
         }
         void bodyText(argumentList[1]).then((blobText) => {
-          if (!isHeld(address, blobText, "beacon")) {
+          if (!isHeld(request, blobText)) {
             Reflect.apply(original, thisArgument, argumentList);
           }
         });
@@ -200,19 +238,52 @@ export function startGuard(isStrict: boolean): void {
     });
   }
 
+  const later = window as Window & { fetchLater?: (...argumentList: unknown[]) => unknown };
+  if (typeof later.fetchLater === "function") {
+    later.fetchLater = new Proxy(later.fetchLater, {
+      apply(original, thisArgument, argumentList: unknown[]) {
+        const [input, init] = argumentList as [unknown, RequestInit | undefined];
+        const request = suspect(input instanceof Request ? input.url : String(input));
+        if (request === null || !isHeld(request, syncBodyText(init?.body) ?? "")) {
+          return Reflect.apply(original, thisArgument, argumentList);
+        }
+        // Asked for and at once called off, so the page gets the browser's own answer.
+        const calledOff = new AbortController();
+        const answer = Reflect.apply(original, thisArgument, [
+          input,
+          { ...init, signal: calledOff.signal },
+        ]);
+        calledOff.abort();
+        return answer;
+      },
+    });
+  }
+
+  HTMLFormElement.prototype.submit = new Proxy(HTMLFormElement.prototype.submit, {
+    apply(original, form: HTMLFormElement, argumentList: unknown[]) {
+      // A form that a script sends into a frame is a hidden send; one that leaves the page isn't.
+      const target = attribute.call(form, "target") ?? "";
+      const isHidden = target !== "" && !target.startsWith("_");
+      const request = isHidden ? suspect(attribute.call(form, "action") ?? "") : null;
+      if (request !== null && isHeld(request, syncBodyText(new FormData(form)) ?? "")) {
+        return undefined;
+      }
+      return Reflect.apply(original, form, argumentList);
+    },
+  });
+
   WebSocket.prototype.send = new Proxy(WebSocket.prototype.send, {
     apply(original, socket: WebSocket, argumentList: unknown[]) {
-      if (!memory.isHolding) {
+      const request = suspect(socket.url);
+      if (request === null) {
         return Reflect.apply(original, socket, argumentList);
       }
       const text = syncBodyText(argumentList[0]);
       if (text !== null) {
-        return isHeld(socket.url, text, "websocket")
-          ? undefined
-          : Reflect.apply(original, socket, argumentList);
+        return isHeld(request, text) ? undefined : Reflect.apply(original, socket, argumentList);
       }
       void bodyText(argumentList[0]).then((blobText) => {
-        if (!isHeld(socket.url, blobText, "websocket")) {
+        if (!isHeld(request, blobText)) {
           Reflect.apply(original, socket, argumentList);
         }
       });
@@ -220,41 +291,79 @@ export function startGuard(isStrict: boolean): void {
     },
   });
 
-  /** Guard the `src` setter of an element kind, so a pixel or script can't carry a value. */
-  const guardSource = (prototype: object): void => {
+  /** Whether an element's new address is held; it then fails to load, as a blocked one does. */
+  const isSourceHeld = (element: Element, address: unknown): boolean => {
+    const request = suspect(String(address));
+    if (request === null || !isHeld(request, "")) {
+      return false;
+    }
+    setTimeout(() => dispatch.call(element, new Event("error")), 0);
+    return true;
+  };
+
+  /** The elements whose address can carry a value. */
+  const sourceKinds = [HTMLImageElement, HTMLScriptElement, HTMLIFrameElement];
+  for (const { prototype } of sourceKinds) {
     const descriptor = Object.getOwnPropertyDescriptor(prototype, "src");
     if (descriptor?.set === undefined) {
-      return;
+      continue;
     }
     Object.defineProperty(prototype, "src", {
       ...descriptor,
       set: new Proxy(descriptor.set, {
-        apply(original, element: Element, argumentList: unknown[]) {
-          if (memory.isHolding && isHeld(String(argumentList[0]), "", "element")) {
-            return undefined;
-          }
-          return Reflect.apply(original, element, argumentList);
-        },
+        apply: (original, element: Element, argumentList: unknown[]) =>
+          isSourceHeld(element, argumentList[0])
+            ? undefined
+            : Reflect.apply(original, element, argumentList),
       }),
     });
-  };
-  guardSource(HTMLImageElement.prototype);
-  guardSource(HTMLScriptElement.prototype);
-  guardSource(HTMLIFrameElement.prototype);
+  }
 
-  Element.prototype.setAttribute = new Proxy(Element.prototype.setAttribute, {
-    apply(original, element: Element, argumentList: unknown[]) {
-      if (
-        memory.isHolding &&
-        String(argumentList[0]).toLowerCase() === "src" &&
-        (element instanceof HTMLImageElement ||
-          element instanceof HTMLScriptElement ||
-          element instanceof HTMLIFrameElement) &&
-        isHeld(String(argumentList[1]), "", "element")
-      ) {
-        return undefined;
-      }
-      return Reflect.apply(original, element, argumentList);
-    },
+  let isSetAttributeGuarded = false;
+  /** Guard `setAttribute` too, from the first typing on: pages call it too often to do so before. */
+  const guardSetAttribute = (): void => {
+    if (isSetAttributeGuarded) {
+      return;
+    }
+    isSetAttributeGuarded = true;
+    Element.prototype.setAttribute = new Proxy(Element.prototype.setAttribute, {
+      apply(original, element: Element, argumentList: unknown[]) {
+        const isHeldSource =
+          sourceKinds.some((kind) => element instanceof kind) &&
+          String(argumentList[0]).toLowerCase() === "src" &&
+          isSourceHeld(element, argumentList[1]);
+        return isHeldSource ? undefined : Reflect.apply(original, element, argumentList);
+      },
+    });
+  };
+}
+
+/**
+ * The memory of the page that made this frame, when that page is ours to read (a blank frame or one
+ * of the same site): scripts send from such frames what was typed outside them.
+ */
+function sharedMemories(): TypedMemoryReader[] {
+  if (window.parent === window) {
+    return [];
+  }
+  const found: TypedMemoryReader[] = [];
+  try {
+    const share = (reader: TypedMemoryReader): void => {
+      found.push(reader);
+    };
+    window.parent.document.dispatchEvent(new CustomEvent(SHARE_EVENT, { detail: share }));
+  } catch {
+    // Another site's page: nothing to share.
+  }
+  return found;
+}
+
+/** Answer the frames this page makes. The reader only says whether a text holds typed values. */
+function shareMemory(reader: TypedMemoryReader): void {
+  document.addEventListener(SHARE_EVENT, (event) => {
+    const { detail } = event as CustomEvent<unknown>;
+    if (typeof detail === "function") {
+      detail(reader);
+    }
   });
 }

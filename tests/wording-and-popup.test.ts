@@ -1,8 +1,8 @@
 /** The words the extension shows, and the popup worked out from a tab's state. */
 import { describe, expect, it } from "vitest";
-
-import { entryDetailWords, pageNoteWords, tabHeadline, totalWords } from "../src/core/wording.ts";
-import { heldEntries, popupView } from "../src/popup-view.ts";
+import { recorderRules } from "../src/core/network-rules.ts";
+import { entryDetailWords, pageNoteWords, tabWords, totalWords } from "../src/core/wording.ts";
+import { countOf, heldEntries, popupView } from "../src/popup-view.ts";
 
 const NOON = Date.UTC(2026, 11, 19, 12, 0);
 
@@ -20,81 +20,85 @@ describe("wording", () => {
   });
 
   it("counts in words", () => {
-    expect(tabHeadline("shop.example", 0)).toBe(
-      "Nothing typed on shop.example has gone to a tracker.",
+    expect(tabWords("holding", "shop.example", 0).headline).toBe(
+      "Nothing held on shop.example yet",
     );
-    expect(tabHeadline("shop.example", 1)).toBe("Held on shop.example: 1 send");
+    expect(tabWords("holding", "shop.example", 1).headline).toBe("Held on shop.example: 1 send");
     expect(totalWords(1234)).toBe("1,234 sends held since you added it.");
     expect(totalWords(0)).toBe("Nothing held yet.");
   });
 
   it("uses no exclamation marks or banned words", () => {
-    const sentences = [pageNoteWords("email", "X"), tabHeadline("a.b", 3), totalWords(2)].join(" ");
+    const sentences = [
+      pageNoteWords("email", "X"),
+      tabWords("holding", "a.b", 3).headline,
+      totalWords(2),
+    ].join(" ");
     expect(sentences).not.toMatch(/!|powerful|seamless|simply|\bAI\b/);
   });
 });
 
 describe("popup", () => {
-  const state = {
-    held: [
-      {
-        kind: "email" as const,
-        how: "as typed" as const,
-        company: "LiveRamp",
-        site: "rlcdn.com",
-        at: NOON,
-      },
-    ],
-    meanings: { "9": { kind: "typing" as const, how: "as typed" as const, company: "Hotjar" } },
-    startedAt: NOON - 60_000,
+  const held = [
+    {
+      kind: "email" as const,
+      how: "as typed" as const,
+      company: "LiveRamp",
+      site: "rlcdn.com",
+      at: NOON,
+      count: 2,
+    },
+  ];
+  const status = { startedAt: NOON - 60_000, needsReload: false };
+  const recorderRuleId = recorderRules(5, 1)[0]?.id ?? 0;
+  const page = {
+    address: "https://www.shop.example/signup",
+    held,
+    matched: [],
+    status,
+    isOn: true,
+    isPaused: false,
+    total: 12,
+    locale: "en-US",
   };
 
   it("merges the guard's holds with matched network rules, newest first, ignoring older pages", () => {
-    const entries = heldEntries(state, [
-      { ruleId: 9, rulesetId: "_session", timeStamp: NOON + 1000 },
-      { ruleId: 9, rulesetId: "_session", timeStamp: NOON - 120_000 },
-      { ruleId: 77, rulesetId: "_session", timeStamp: NOON + 2000 },
-    ]);
+    const entries = heldEntries(
+      held,
+      [
+        { ruleId: recorderRuleId, timeStamp: NOON + 1000 },
+        { ruleId: recorderRuleId, timeStamp: NOON - 120_000 },
+      ],
+      status.startedAt,
+    );
     expect(entries.map((entry) => entry.company)).toEqual(["Hotjar", "LiveRamp"]);
+    expect(countOf(entries)).toBe(3);
+    expect(heldEntries(held, [], NOON + 1)).toEqual([]);
   });
 
   it("draws a web page's tab", () => {
-    const view = popupView({
-      address: "https://www.shop.example/signup",
-      state,
-      matched: [],
-      isOn: true,
-      isPaused: false,
-      total: 12,
-      locale: "en-US",
-    });
+    const view = popupView(page);
     expect(view.site).toBe("shop.example");
-    expect(view.headline).toBe("Held on shop.example: 1 send");
-    expect(view.lines[0]?.detail).toBe("Email address");
-    expect(view.lines[0]?.who).toMatch(/^LiveRamp, /);
+    expect(view.headline).toBe("Held on shop.example: 2 sends");
+    expect(view.lines).toEqual([
+      { detail: "Email address", who: "LiveRamp, 2 times", site: "rlcdn.com" },
+    ]);
     expect(view.totalLine).toBe("12 sends held since you added it.");
+    expect(view.needsReload).toBe(false);
   });
 
-  it("says so on a page it doesn't work on, and when paused", () => {
+  it("never claims to hold where it doesn't", () => {
+    expect(popupView({ ...page, address: "chrome://extensions" }).headline).toBe(
+      "Not Sent Yet works on web pages.",
+    );
+    expect(popupView({ ...page, isPaused: true })).toMatchObject({
+      headline: "Paused on shop.example",
+      lines: [],
+    });
+    expect(popupView({ ...page, isOn: false }).headline).toBe("Not Sent Yet is off.");
+    expect(popupView({ ...page, status: null }).needsReload).toBe(true);
     expect(
-      popupView({
-        address: "chrome://extensions",
-        state: null,
-        matched: [],
-        isOn: true,
-        isPaused: false,
-        total: 0,
-      }).headline,
-    ).toBe("Not Sent Yet works on web pages.");
-    expect(
-      popupView({
-        address: "https://a.example/",
-        state: null,
-        matched: [],
-        isOn: true,
-        isPaused: true,
-        total: 0,
-      }).subline,
-    ).toBe("Paused on this site.");
+      popupView({ ...page, status: null, address: "https://chromewebstore.google.com/x" }),
+    ).toMatchObject({ needsReload: false, site: null });
   });
 });

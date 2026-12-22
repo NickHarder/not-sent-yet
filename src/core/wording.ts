@@ -11,8 +11,10 @@ export interface HeldEntry {
   readonly how: DisguiseHow;
   readonly company: string;
   readonly site: string;
-  /** When, in milliseconds since 1970. */
+  /** When the newest was, in milliseconds since 1970. */
   readonly at: number;
+  /** How many sends. */
+  readonly count: number;
 }
 
 /** Each kind of detail, named as a person would. */
@@ -66,26 +68,43 @@ function sends(count: number): string {
   return count === 1 ? "1 send" : `${count.toLocaleString("en-US")} sends`;
 }
 
-/** The popup's headline for the current tab. */
-export function tabHeadline(site: string | null, count: number): string {
-  if (site === null) {
-    return "Not Sent Yet works on web pages.";
-  }
-  if (count === 0) {
-    return `Nothing typed on ${site} has gone to a tracker.`;
-  }
-  return `Held on ${site}: ${sends(count)}`;
-}
+/** How the current tab stands, for the popup. */
+export type TabStanding =
+  | "not a web page"
+  | "closed to extensions"
+  | "off"
+  | "paused"
+  | "needs reload"
+  | "holding";
 
-/** The popup's line under the headline. */
-export function tabSubline(count: number, isPaused: boolean, isOn: boolean): string {
-  if (!isOn) {
-    return "Switched off. Typed details are not held anywhere.";
+/** The popup's headline and the line under it. */
+export function tabWords(
+  standing: TabStanding,
+  site: string,
+  count: number,
+): { readonly headline: string; readonly subline: string } {
+  switch (standing) {
+    case "not a web page":
+      return { headline: "Not Sent Yet works on web pages.", subline: "" };
+    case "closed to extensions":
+      return { headline: "Chrome keeps extensions off this page.", subline: "" };
+    case "off":
+      return { headline: "Not Sent Yet is off.", subline: "Nothing is held on any site." };
+    case "paused":
+      return { headline: `Paused on ${site}`, subline: "Nothing is held here." };
+    case "needs reload":
+      return {
+        headline: "Not holding on this page yet",
+        subline: "Reload it to start. Save your typing first.",
+      };
+    case "holding":
+      return count === 0
+        ? {
+            headline: `Nothing held on ${site} yet`,
+            subline: "Trackers wait until you press Submit.",
+          }
+        : { headline: `Held on ${site}: ${sends(count)}`, subline: "Kept until you press Submit." };
   }
-  if (isPaused) {
-    return "Paused on this site.";
-  }
-  return count === 0 ? "It waits for you to press Submit." : "Kept until you press Submit.";
 }
 
 /** The popup's lifetime line. */
@@ -105,5 +124,5 @@ export function notedWords(kinds: readonly (DetailKind | "typing")[], count: num
   const what =
     names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   const times = count === 1 ? "" : `, ${count.toLocaleString("en-US")} times`;
-  return `Not held: your saved ${what} went to a site that isn’t a known tracker${times}. To hold it there too, turn on Hold from every other site.`;
+  return `Not held: your saved ${what} went to a site that isn’t a known tracker${times}. To hold it there too, turn on Hold from more than trackers.`;
 }

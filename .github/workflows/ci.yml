@@ -1,4 +1,4 @@
-# CI for Stand-In: one job, since each job is billed at least a whole minute. Every step runs
+# CI: one job, since each job is billed at least a whole minute. Every step runs
 # whether or not one before it failed, so a red run names all that failed.
 name: CI
 

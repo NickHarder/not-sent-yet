@@ -12,10 +12,13 @@ import { allTrackerDomains, sessionRecorders, TRACKERS, trackerFor } from "../sr
 
 describe("trackerFor", () => {
   it("finds a tracker by domain and subdomain, the most specific first", () => {
-    expect(trackerFor("idsync.rlcdn.com")?.tracker.company).toBe("LiveRamp");
-    expect(trackerFor("mc.yandex.ru")?.tracker.company).toBe("Yandex Metrica");
-    expect(trackerFor("yandex.ru")?.tracker.company).toBe("Yandex");
-    expect(trackerFor("www.facebook.com")?.tracker.company).toBe("Meta");
+    expect(trackerFor("idsync.rlcdn.com")?.company).toBe("LiveRamp");
+    expect(trackerFor("mc.yandex.ru")?.company).toBe("Yandex Metrica");
+    expect(trackerFor("an.yandex.ru")?.company).toBe("Yandex");
+    // Map and address suggestions, which a form needs while you type.
+    expect(trackerFor("suggest-maps.yandex.ru")).toBeNull();
+    expect(trackerFor("forms.hubspot.com")).toBeNull();
+    expect(trackerFor("www.facebook.com")?.company).toBe("Meta");
     expect(trackerFor("notfacebook.com")).toBeNull();
     expect(trackerFor("example.com")).toBeNull();
   });
@@ -56,6 +59,13 @@ describe("sites", () => {
   it("tells third parties apart", () => {
     expect(isThirdParty("cdn.shop.example", "www.shop.example")).toBe(false);
     expect(isThirdParty("idsync.rlcdn.com", "www.shop.example")).toBe(true);
+  });
+
+  it("leaves out subdomain patterns for a numeric host, which Chrome refuses", () => {
+    expect(excludePatternsFor(["192.168.1.1", "[::1]"])).toEqual([
+      "*://192.168.1.1/*",
+      "*://[::1]/*",
+    ]);
   });
 
   it("names and matches paused sites", () => {

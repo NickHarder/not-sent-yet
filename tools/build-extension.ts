@@ -1,6 +1,6 @@
 /**
  * Build the extension into `dist/`, the folder Chrome loads unpacked and the end-to-end test runs:
- * the manifest; the content script, the two page guards, the popup, the settings and welcome pages and the
+ * the manifest; the content script, the page guard, the popup, the settings and welcome pages and the
  * service worker each bundled into one classic script (a content script cannot import); the
  * welcome, settings and privacy pages
  * with their stylesheet, and the icons' PNGs (`tools/make-icons.ts` draws them).
@@ -25,7 +25,12 @@ const BUILT_EXTENSION_FOLDER = join(REPOSITORY_ROOT, "dist");
 async function bundleScript(entryFileName: string, builtFileName: string): Promise<void> {
   const bundle = await rolldown({ input: join(SOURCE_FOLDER, entryFileName) });
   try {
-    await bundle.write({ file: join(BUILT_EXTENSION_FOLDER, builtFileName), format: "iife" });
+    await bundle.write({
+      file: join(BUILT_EXTENSION_FOLDER, builtFileName),
+      format: "iife",
+      // Every frame of every page reads these, so comments and spaces go; names stay, to be read.
+      minify: { compress: true, mangle: false, codegen: { removeWhitespace: true } },
+    });
   } finally {
     await bundle.close();
   }
@@ -51,7 +56,6 @@ async function main(): Promise<void> {
   await bundleScript("settings.ts", "settings.js");
   await bundleScript("welcome.ts", "welcome.js");
   await bundleScript("page/page-guard.ts", "page-guard.js");
-  await bundleScript("page/page-guard-strict.ts", "page-guard-strict.js");
   cpSync(join(SOURCE_FOLDER, "icons"), join(BUILT_EXTENSION_FOLDER, "icons"), {
     recursive: true,
     filter: (sourcePath) => !sourcePath.endsWith(".svg"),

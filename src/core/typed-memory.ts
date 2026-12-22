@@ -1,15 +1,18 @@
 /**
- * What you have typed on this page and not yet submitted: every version of every field's value,
- * with its disguises, grouped by form so pressing Submit releases one form and not the others.
- * It lives only in the page's memory and is gone when the page is.
+ * What you have typed on this page and not yet submitted: the disguises of every version of every
+ * field's value, grouped by form so pressing Submit releases one form and not the others. It lives
+ * only in the page's memory and is gone when the page is.
  */
 import { type DetailKind, type Disguise, type DisguiseHow, disguisesOf } from "./disguises.ts";
 
-/** Most versions of one field's value that are kept; older ones go first. */
-export const MOST_VERSIONS_PER_FIELD = 200;
+/** Most disguises kept for one field; the oldest go first. */
+export const MOST_DISGUISES_PER_FIELD = 150;
+
+/** Most fields remembered at once, so a page with endless fields can't fill the memory. */
+export const MOST_FIELDS = 100;
 
 /** Most characters of a request that are searched; the rest is ignored. */
-export const MOST_CHARACTERS_SEARCHED = 256 * 1024;
+const MOST_CHARACTERS_SEARCHED = 256 * 1024;
 
 /** A typed value found inside a request. */
 export interface FoundValue {
@@ -17,12 +20,12 @@ export interface FoundValue {
   readonly how: DisguiseHow;
 }
 
-/** One field's unsent versions. */
+/** One field's unsent typing. */
 interface FieldMemory {
   readonly formKey: string;
   kind: DetailKind;
-  /** Each version's disguises, keyed by the version as typed. */
-  readonly versions: Map<string, readonly Disguise[]>;
+  /** The disguises to look for, by their text, oldest first. */
+  readonly disguises: Map<string, Disguise>;
 }
 
 /**
@@ -45,31 +48,86 @@ export function decodedForMatching(text: string): string {
   return decoded.toLowerCase();
 }
 
+/** A character that can sit inside a value, so a match beside one is only part of a longer value. */
+const INSIDE_A_VALUE = /[\p{L}\p{N}\p{M}_.@%+-]/u;
+
+/** What follows a parameter's or a JSON object's name, rather than its value. */
+const AFTER_A_NAME = /^(?:=|\\*["']\s*:)/;
+
+/**
+ * Whether a text holds another as a whole value: with nothing of a longer word or sentence on
+ * either side, and not as the name of a field. `p=pass&` and `"pass"` do; `passenger`, `pass=1`
+ * and `"pass":1` don't. A Base64 value may end in `=`, so names are only told apart for others.
+ */
+function includesWholeValue(haystack: string, text: string, how: DisguiseHow): boolean {
+  for (let found = haystack.indexOf(text); found >= 0; found = haystack.indexOf(text, found + 1)) {
+    let start = found;
+    let end = found + text.length;
+    // The spaces around a value half typed belong to it.
+    while (haystack.charAt(start - 1) === " ") {
+      start -= 1;
+    }
+    while (haystack.charAt(end) === " ") {
+      end += 1;
+    }
+    if (
+      !INSIDE_A_VALUE.test(haystack.charAt(start - 1)) &&
+      !INSIDE_A_VALUE.test(haystack.charAt(end)) &&
+      (how === "encoded" || !AFTER_A_NAME.test(haystack.slice(end, end + 8)))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether a disguise is in any of these texts. */
+function isIn(haystacks: readonly string[], { text, how, isWholeValue }: Disguise): boolean {
+  return haystacks.some((haystack) =>
+    isWholeValue ? includesWholeValue(haystack, text, how) : haystack.includes(text),
+  );
+}
+
 /** The values typed in a page's fields and not yet submitted. */
 export class TypedMemory {
   readonly #fields = new Map<string, FieldMemory>();
 
-  /** Remember a field's current value, of a kind, in a form. Empty or short values are skipped. */
+  /**
+   * Remember a field's current value, of a kind, in a form. Empty or short values are skipped, and
+   * so are disguises that one already kept would find: "jane@example.com" covers
+   * "jane@example.com.au".
+   */
   remember(fieldKey: string, formKey: string, kind: DetailKind, value: string): void {
-    const disguises = disguisesOf(value, kind);
-    if (disguises.length === 0) {
+    const made = disguisesOf(value, kind);
+    if (made.length === 0) {
       return;
     }
     let field = this.#fields.get(fieldKey);
     if (field === undefined || field.formKey !== formKey) {
-      field = { formKey, kind, versions: new Map() };
+      field = { formKey, kind, disguises: new Map() };
       this.#fields.set(fieldKey, field);
+      const [oldest] = this.#fields.keys();
+      if (this.#fields.size > MOST_FIELDS && oldest !== undefined) {
+        this.#fields.delete(oldest);
+      }
     }
     field.kind = kind;
-    const typed = value.trim();
-    field.versions.delete(typed);
-    field.versions.set(typed, disguises);
-    while (field.versions.size > MOST_VERSIONS_PER_FIELD) {
-      const oldest = field.versions.keys().next();
-      if (oldest.done === true) {
+    const { disguises } = field;
+    for (const disguise of made) {
+      const isCovered = [...disguises.values()].some(
+        (kept) =>
+          !kept.isWholeValue && kept.how === disguise.how && disguise.text.includes(kept.text),
+      );
+      if (!isCovered) {
+        disguises.delete(disguise.text);
+        disguises.set(disguise.text, disguise);
+      }
+    }
+    for (const oldest of disguises.keys()) {
+      if (disguises.size <= MOST_DISGUISES_PER_FIELD) {
         break;
       }
-      field.versions.delete(oldest.value);
+      disguises.delete(oldest);
     }
   }
 
@@ -94,42 +152,34 @@ export class TypedMemory {
 
   /** Whether a password waits to be submitted. */
   get isHoldingPassword(): boolean {
-    for (const field of this.#fields.values()) {
-      if (field.kind === "password") {
-        return true;
-      }
-    }
-    return false;
+    return [...this.#fields.values()].some((field) => field.kind === "password");
   }
 
   /**
    * Find a typed value in some pieces of a request (its address, its body), each searched as sent
-   * (lowercased, so Base64's `+` survives) and decoded for matching. Longer versions are tried first, so the fullest match is the one reported; `kinds`
-   * limits the search, as when only passwords count for a destination.
+   * (lowercased, so Base64's `+` survives) and decoded. The longest match is the one reported.
+   * `kinds` limits the search, as when only passwords count for a destination.
    */
   findIn(pieces: readonly string[], kinds?: ReadonlySet<DetailKind>): FoundValue | null {
-    const haystacks = pieces
-      .filter((piece) => piece.length > 0)
-      .flatMap((piece) => [
-        piece.slice(0, MOST_CHARACTERS_SEARCHED).toLowerCase(),
-        decodedForMatching(piece),
-      ]);
-    if (haystacks.length === 0) {
-      return null;
-    }
+    const haystacks = [
+      ...new Set(
+        pieces
+          .filter((piece) => piece.length > 0)
+          .flatMap((piece) => [
+            piece.slice(0, MOST_CHARACTERS_SEARCHED).toLowerCase(),
+            decodedForMatching(piece),
+          ]),
+      ),
+    ];
     let best: { found: FoundValue; length: number } | null = null;
-    for (const field of this.#fields.values()) {
-      if (kinds !== undefined && !kinds.has(field.kind)) {
+    for (const { kind, disguises } of this.#fields.values()) {
+      if (kinds !== undefined && !kinds.has(kind)) {
         continue;
       }
-      for (const disguises of field.versions.values()) {
-        for (const disguise of disguises) {
-          if (best !== null && disguise.text.length <= best.length) {
-            continue;
-          }
-          if (haystacks.some((haystack) => haystack.includes(disguise.text))) {
-            best = { found: { kind: field.kind, how: disguise.how }, length: disguise.text.length };
-          }
+      for (const disguise of disguises.values()) {
+        const { length } = disguise.text;
+        if (length > (best?.length ?? 0) && isIn(haystacks, disguise)) {
+          best = { found: { kind, how: disguise.how }, length };
         }
       }
     }

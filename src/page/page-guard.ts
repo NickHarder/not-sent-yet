@@ -1,4 +1,4 @@
-/** The page guard for the default mode: typed values are held from known trackers. */
+/** The page guard's entry: starts it in this frame. */
 import { startGuard } from "./guard.ts";
 
-startGuard(false);
+startGuard();

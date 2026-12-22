@@ -2,9 +2,11 @@
 :root {
   --ground: #f5f1e8;
   --ink: #1f2430;
-  --muted: #5f6370;
+  --muted: #666a76;
   --hairline: #e4ded1;
+  --card: #ffffff;
   --accent: #7a4e0b;
+  --on-accent: #ffffff;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -13,7 +15,9 @@
     --ink: #f5f1e8;
     --muted: #a9adb8;
     --hairline: #2a3142;
+    --card: #1d2536;
     --accent: #f6d67a;
+    --on-accent: #141a28;
   }
 }
 /* The ground fills the whole tab, not only the height of the text. */
@@ -99,7 +103,7 @@ button[role="switch"] {
 }
 button[role="switch"][aria-checked="true"] {
   background: var(--accent);
-  color: var(--ground);
+  color: var(--on-accent);
 }
 button:focus-visible,
 a:focus-visible {
@@ -153,13 +157,36 @@ ul.paused li {
 }
 .example {
   padding: 0.75rem 1rem;
-  background: var(--card, #ffffff);
+  background: var(--card);
   border: 1px solid var(--hairline);
   border-left: 4px solid var(--accent);
   border-radius: 0.6rem;
 }
-@media (prefers-color-scheme: dark) {
-  .example {
-    background: #1b2233;
-  }
+/* The welcome page's pretend form. */
+.try {
+  margin-top: 1.5rem;
+  padding: 1.1rem 1.25rem 1.25rem;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 0.6rem;
+}
+.try h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.try p {
+  margin: 0.25rem 0 0;
+}
+.try form {
+  margin-top: 0.75rem;
+}
+#try-said {
+  margin-top: 0.75rem;
+  min-height: 1.6em;
+  font-weight: 600;
+}
+button.main {
+  background: var(--accent);
+  color: var(--on-accent);
 }

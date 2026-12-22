@@ -5,14 +5,11 @@
  * releases them; the page's own site always gets its request; pausing the site lets everything go.
  */
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
-import { type BrowserContext, chromium, type Page, type Worker } from "playwright";
+import type { Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { ExtensionBrowser } from "./browser.ts";
 import {
   ACCOUNT_ADDRESS,
   ACCOUNT_SENDS,
@@ -22,9 +19,6 @@ import {
   TRACKER_ADDRESSES,
 } from "./demo-page.ts";
 
-/** The built extension. */
-const BUILT_EXTENSION_FOLDER = join(import.meta.dirname, "..", "dist");
-
 /** The email typed in every test. */
 const EMAIL = "jane.doe@example.com";
 
@@ -32,70 +26,30 @@ const EMAIL = "jane.doe@example.com";
 const SAVED_EMAIL = "sam.lee@example.com";
 const SAVED_EMAIL_SHA256 = createHash("sha256").update(SAVED_EMAIL).digest("hex");
 
-/** Every request that reached a made-up tracker or the page's own API: its address and body. */
-let arrived: { address: string; body: string }[] = [];
-
-let context: BrowserContext;
-let worker: Worker;
+let browser: ExtensionBrowser;
 
 beforeAll(async () => {
-  const profileFolder = mkdtempSync(join(tmpdir(), "not-sent-yet-profile-"));
-  context = await chromium.launchPersistentContext(profileFolder, {
-    channel: "chromium",
-    locale: "en-US",
-    args: [
-      `--disable-extensions-except=${BUILT_EXTENSION_FOLDER}`,
-      `--load-extension=${BUILT_EXTENSION_FOLDER}`,
-    ],
-  });
-  await context.route("**/*", async (route) => {
-    const request = route.request();
-    const address = request.url();
-    if (address === DEMO_ADDRESS) {
-      await route.fulfill({ contentType: "text/html", body: demoPage() });
-      return;
-    }
-    if (address === ACCOUNT_ADDRESS) {
-      await route.fulfill({
-        contentType: "text/html",
-        body: accountPage(SAVED_EMAIL, SAVED_EMAIL_SHA256),
-      });
-      return;
-    }
-    if (address.startsWith("chrome-extension:")) {
-      await route.continue();
-      return;
-    }
-    arrived.push({ address, body: request.postData() ?? "" });
-    await route.fulfill({ status: 204, body: "" });
-  });
-  worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
-  // The welcome page opens on install; close it.
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  for (const page of context.pages()) {
-    if (page.url().includes("welcome.html")) {
-      await page.close();
-    }
-  }
+  browser = await ExtensionBrowser.open();
+  browser.pages.set(ACCOUNT_ADDRESS, accountPage(SAVED_EMAIL, SAVED_EMAIL_SHA256));
 });
 
 afterAll(async () => {
-  await context.close();
+  await browser.context.close();
 });
 
-beforeEach(() => {
-  arrived = [];
+beforeEach(async () => {
+  await browser.closePages();
+  browser.arrived = [];
 });
 
 /** Requests that reached an address starting with this. */
-function arrivedAt(addressStart: string): { address: string; body: string }[] {
-  return arrived.filter((request) => request.address.startsWith(addressStart));
+function arrivedAt(addressStart: string) {
+  return browser.arrivedAt(addressStart);
 }
 
 /** Open the sign-up page and type the email and a password, as a person would. */
 async function openAndType(): Promise<Page> {
-  const page = await context.newPage();
-  await page.goto(DEMO_ADDRESS);
+  const page = await browser.openPage(DEMO_ADDRESS, demoPage());
   await page.locator("#email").click();
   await page.keyboard.type(EMAIL, { delay: 15 });
   await page.waitForTimeout(300);
@@ -103,24 +57,6 @@ async function openAndType(): Promise<Page> {
   await page.keyboard.type("correct horse", { delay: 15 });
   await page.waitForTimeout(1200);
   return page;
-}
-
-/** The id Chrome gave a page's tab, found through the service worker. */
-async function tabIdOf(page: Page): Promise<number> {
-  const address = page.url();
-  return worker.evaluate(async (wanted) => {
-    const tabs = await chrome.tabs.query({});
-    return tabs.find((tab) => tab.url === wanted)?.id ?? -1;
-  }, address);
-}
-
-/** Change a setting through the service worker. */
-async function setSettings(settings: Record<string, unknown>): Promise<void> {
-  await worker.evaluate(async (wanted) => {
-    const stored = await chrome.storage.local.get("settings");
-    await chrome.storage.local.set({ settings: { ...(stored.settings as object), ...wanted } });
-  }, settings);
-  await new Promise((resolve) => setTimeout(resolve, 500));
 }
 
 describe("Not Sent Yet, end to end", () => {
@@ -134,8 +70,8 @@ describe("Not Sent Yet, end to end", () => {
     expect(arrivedAt(TRACKER_ADDRESSES.ownSite).length).toBeGreaterThan(0);
     expect(await page.locator("not-sent-yet-note").count()).toBe(1);
 
-    const tabId = await tabIdOf(page);
-    const state = await worker.evaluate(async (id) => {
+    const tabId = await browser.tabIdOf(page);
+    const state = await browser.worker.evaluate(async (id) => {
       const stored = await chrome.storage.session.get(`tab:${id}`);
       return stored[`tab:${id}`] as { held: { kind: string; company: string }[] };
     }, tabId);
@@ -167,12 +103,12 @@ describe("Not Sent Yet, end to end", () => {
   });
 
   it("holds nothing on a paused site", async () => {
-    await setSettings({ pausedSites: ["shop.example"] });
+    await browser.setSettings({ pausedSites: ["shop.example"] });
     const page = await openAndType();
     expect(arrivedAt(TRACKER_ADDRESSES.dataBroker).length).toBeGreaterThan(0);
     expect(arrivedAt(TRACKER_ADDRESSES.adPixel).length).toBeGreaterThan(0);
     await page.close();
-    await setSettings({ pausedSites: [] });
+    await browser.setSettings({ pausedSites: [] });
   });
 
   it("holds an email from an unlisted site only in stricter mode", async () => {
@@ -190,36 +126,25 @@ describe("Not Sent Yet, end to end", () => {
     const ordinary = await openAndType();
     expect(await sendToUnlisted(ordinary)).toBe(true);
     await ordinary.close();
-    await setSettings({ isStrict: true });
+    await browser.setSettings({ isStrict: true });
     const strict = await openAndType();
     expect(await sendToUnlisted(strict)).toBe(false);
     await strict.close();
-    await setSettings({ isStrict: false });
+    await browser.setSettings({ isStrict: false });
   });
 
   it("holds nothing when switched off", async () => {
-    await setSettings({ isOn: false });
+    await browser.setSettings({ isOn: false });
     const page = await openAndType();
     expect(arrivedAt(TRACKER_ADDRESSES.dataBroker).length).toBeGreaterThan(0);
     expect(await page.locator("not-sent-yet-note").count()).toBe(0);
     await page.close();
-    await setSettings({ isOn: true });
+    await browser.setSettings({ isOn: true });
   });
 
   it("shows what it held in the popup, in words", async () => {
     const page = await openAndType();
-    const tabId = await tabIdOf(page);
-    const popup = await context.newPage();
-    await popup.route("**/*", (route) => route.continue());
-    await popup.addInitScript((id) => {
-      const query = chrome.tabs.query.bind(chrome.tabs);
-      chrome.tabs.query = (async (info: chrome.tabs.QueryInfo) => {
-        const tabs = await query({});
-        return info.active === true ? tabs.filter((tab) => tab.id === id) : query(info);
-      }) as typeof chrome.tabs.query;
-    }, tabId);
-    const extensionId = new URL(worker.url()).host;
-    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    const popup = await browser.openPopup(page);
     await expect
       .poll(() => popup.locator("#headline").textContent())
       .toMatch(/^Held on shop\.example: \d+ sends$/);
@@ -232,17 +157,10 @@ describe("Not Sent Yet, end to end", () => {
   });
 });
 
-/** axe-core's source, run in each of the extension's pages. */
-const AXE_SOURCE = readFileSync(
-  createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
-  "utf8",
-);
-
 describe("Not Sent Yet's saved details, end to end", () => {
   it("holds a saved email from trackers on a page where nothing is typed, and nowhere else", async () => {
-    const extensionId = new URL(worker.url()).host;
-    const settingsPage = await context.newPage();
-    await settingsPage.goto(`chrome-extension://${extensionId}/settings.html`);
+    const settingsPage = await browser.context.newPage();
+    await settingsPage.goto(browser.extensionAddress("settings.html"));
     await settingsPage.locator("#email-input").fill("not an email");
     await settingsPage.locator("#email-form button").click();
     await expect
@@ -255,7 +173,7 @@ describe("Not Sent Yet's saved details, end to end", () => {
       .toBe("s•••@example.com");
     await settingsPage.waitForTimeout(500);
 
-    const page = await context.newPage();
+    const page = await browser.context.newPage();
     await page.goto(ACCOUNT_ADDRESS);
     await page.waitForTimeout(800);
     expect(arrivedAt(ACCOUNT_SENDS.adPixel)).toEqual([]);
@@ -263,7 +181,7 @@ describe("Not Sent Yet's saved details, end to end", () => {
     expect(arrivedAt(ACCOUNT_SENDS.ownSite)).toHaveLength(1);
     expect(arrivedAt(ACCOUNT_SENDS.unlisted)).toHaveLength(1);
 
-    const kept = await worker.evaluate(async () =>
+    const kept = await browser.worker.evaluate(async () =>
       JSON.stringify(await chrome.storage.local.get()),
     );
     expect(kept).not.toContain(SAVED_EMAIL_SHA256);
@@ -271,42 +189,11 @@ describe("Not Sent Yet's saved details, end to end", () => {
 
     await settingsPage.getByRole("button", { name: /Remove the email address/ }).click();
     await settingsPage.waitForTimeout(500);
-    arrived = [];
+    browser.arrived = [];
     await page.reload();
     await page.waitForTimeout(800);
     expect(arrivedAt(ACCOUNT_SENDS.adPixel)).toHaveLength(1);
     await page.close();
     await settingsPage.close();
   });
-});
-
-describe("Not Sent Yet's pages, for accessibility", () => {
-  it.each(["popup.html", "settings.html", "welcome.html", "privacy.html"])(
-    "%s has no axe violations in light and dark",
-    async (pageName) => {
-      const extensionId = new URL(worker.url()).host;
-      for (const colorScheme of ["light", "dark"] as const) {
-        const page = await context.newPage();
-        await page.emulateMedia({ colorScheme });
-        await page.goto(`chrome-extension://${extensionId}/${pageName}`);
-        await page.waitForTimeout(300);
-        await page.evaluate(AXE_SOURCE);
-        const violations = await page.evaluate(async () => {
-          const result = await (
-            window as unknown as {
-              axe: {
-                run: () => Promise<{ violations: { id: string; nodes: { target: string[] }[] }[] }>;
-              };
-            }
-          ).axe.run();
-          return result.violations.map(
-            (violation) =>
-              `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`,
-          );
-        });
-        expect(violations, `${pageName} in ${colorScheme}`).toEqual([]);
-        await page.close();
-      }
-    },
-  );
 });

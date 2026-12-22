@@ -3,6 +3,8 @@
  * back when it may be missing or from an older version.
  */
 
+import { isInSite } from "./sites.ts";
+
 /** Where the settings are kept. */
 export const SETTINGS_KEY = "settings";
 
@@ -49,9 +51,11 @@ export function settingsFrom(stored: unknown): Settings {
   };
 }
 
-/** The settings with a site paused or resumed. */
+/** The settings with a site paused, or resumed along with any wider site that covers it. */
 export function withSitePaused(settings: Settings, site: string, isPaused: boolean): Settings {
-  const others = settings.pausedSites.filter((paused) => paused !== site);
+  const others = settings.pausedSites.filter((paused) =>
+    isPaused ? paused !== site : !isInSite(site, paused),
+  );
   return { ...settings, pausedSites: isPaused ? [...others, site].sort() : others };
 }
 

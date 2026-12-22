@@ -15,7 +15,7 @@ quiet change, made on your device.
 
 - While a form has typing you haven't submitted, any request to a known tracker that carries what
   you typed is held: as typed, URL-encoded, Base64, or hashed (MD5, SHA-1, SHA-256 of emails,
-  phone numbers and names). Passwords are held from every other site, listed or not.
+  phone numbers and names, in hex or Base64). Passwords are held from every other site, listed or not.
 - Session recorders (Hotjar, FullStory, Microsoft Clarity and others) are paused on that tab until
   you submit.
 - Press Submit, Enter or a sending button, and the form's hold lifts: the site works as usual.
@@ -39,10 +39,11 @@ don't type on.
 
 | Layer | What it does |
 |---|---|
-| `src/content-script.ts` | Isolated world, every frame. Watches trusted typing and submits, sends each field's value to the service worker. |
-| `src/background.ts` | Keeps each tab's typed values in session memory and turns them into `declarativeNetRequest` session rules for that tab: one per address form of each value, plus rules pausing recorders. Lifts a form's rules on submit; forgets a tab when it closes or navigates. |
-| `src/page/guard.ts` | Main world, registered with `chrome.scripting` so settings can't be forged by the page. Wraps `fetch`, XHR, `sendBeacon`, WebSocket and `src` setters to stop sends whose bodies carry what you typed, which network rules can't see. |
-| `src/core/saved-details.ts`, `savedDetailRules` | Saved details become Chrome network rules for every tab: a hold from listed trackers, and a lower-priority allow rule that only notes sends to other sites for the popup. Saved details are never given to the page. |
+| `src/content-script.ts` | Isolated world, every frame. Watches typing, fills and submits, and sends each field's value to the service worker. A page where nothing is typed or held sends nothing. |
+| `src/background.ts` | Turns each tab's typed values into `declarativeNetRequest` session rules for that tab: one per address pattern of each value, plus rules pausing recorders. Lifts a form's rules on submit; forgets a tab when it closes or navigates. What a rule stands for is written in its id. |
+| `src/page/guard.ts` | Main world, registered with `chrome.scripting`. Wraps `fetch`, XHR, `sendBeacon`, WebSocket and `src` setters to stop sends whose bodies carry what you typed, which network rules can't see. Requests that couldn't be held pass untouched. |
+| `src/page/guard-channel.ts` | The private line between those two worlds: a random event name agreed before any page script runs, so a page can't forge a hold or switch the guard off. |
+| `savedDetailRules` in `src/core/network-rules.ts` | Saved details become Chrome network rules for every tab: a hold from listed trackers, and a lower-priority allow rule that only notes sends to other sites for the popup. Saved details are never given to the page. |
 | `src/core/` | Pure rules: disguises, hashes, tracker list, which send to hold, the popup's words. No `chrome`, no DOM. |
 
 ## Build and try it
@@ -58,8 +59,14 @@ node tools/make-store-images.ts     # store/images/, after npm run build
 node tools/make-promo-videos.ts     # store/*.mp4, after npm run build (needs ffmpeg)
 ```
 
+## What gets past it
+
+- A site that sends your typing from its own address, or disguises it in a way of its own (its own
+  encryption, or letters sent one at a time).
+- Bodies sent from a worker, which has no page for the guard to run in. Addresses are still held.
+- Typing in rich editors (`contenteditable`) and in closed shadow roots.
+
 ## Not built yet
 
 - A Firefox build (it has `webRequest` blocking, which would also see request bodies).
 - A reviewed, regularly updated tracker list shipped as a signed file, shared with Checkout Snitch.
-- Holding typing in rich editors (`contenteditable`) as well as inputs and text areas.

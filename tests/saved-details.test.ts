@@ -1,13 +1,18 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { HOLD_PRIORITY, NOTE_PRIORITY, savedDetailRules } from "../src/core/network-rules.ts";
+import { addressPatternsOf } from "../src/core/disguises.ts";
+import {
+  HOLD_PRIORITY,
+  meaningOfRule,
+  NOTE_PRIORITY,
+  savedDetailRules,
+} from "../src/core/network-rules.ts";
 import {
   maskedEmail,
   maskedPhone,
   NO_SAVED_DETAILS,
   normalisedEmail,
   normalisedPhone,
-  savedAddressForms,
   savedDetailsFrom,
   withDetailAdded,
   withDetailRemoved,
@@ -66,12 +71,12 @@ describe("saved details", () => {
   });
 
   it("finds the platform hashes, including Google's dotless Gmail", () => {
-    const forms = savedAddressForms("jane.doe@gmail.com", "email").map((form) => form.text);
+    const forms = addressPatternsOf("jane.doe@gmail.com", "email").map((form) => form.pattern);
     expect(forms).toContain(hex("sha256", "jane.doe@gmail.com"));
     expect(forms).toContain(hex("md5", "jane.doe@gmail.com"));
     expect(forms).toContain(hex("sha256", "janedoe@gmail.com"));
     expect(forms).toContain("jane.doe%40gmail.com");
-    const phone = savedAddressForms("5551234567", "phone").map((form) => form.text);
+    const phone = addressPatternsOf("5551234567", "phone").map((form) => form.pattern);
     expect(phone).toContain(hex("sha256", "15551234567"));
     expect(phone).toContain(hex("sha256", "+15551234567"));
   });
@@ -81,50 +86,52 @@ describe("saved detail rules", () => {
   const details = { emails: ["jane@example.com"], phones: [] };
 
   it("hold from trackers and note other sites, never sign-in or payment services", () => {
-    const made = savedDetailRules(1, details, DEFAULT_SETTINGS);
-    const holds = made.filter((item) => item.rule.action.type === "block");
-    const notes = made.filter((item) => item.rule.action.type === "allow");
-    expect(holds.length).toBe(notes.length);
-    expect(holds.length).toBeGreaterThan(5);
-    for (const { rule } of holds) {
+    const made = savedDetailRules(details, DEFAULT_SETTINGS);
+    const holds = made.filter((rule) => rule.action.type === "block");
+    const notes = made.filter((rule) => rule.action.type === "allow");
+    expect(notes.length).toBeGreaterThan(5);
+    expect(holds.length).toBeGreaterThan(notes.length);
+    for (const rule of holds) {
       expect(rule.priority).toBe(HOLD_PRIORITY);
-      expect(rule.condition.requestDomains).toContain("facebook.com");
+      if (!rule.condition.urlFilter?.startsWith(".google.*/")) {
+        expect(rule.condition.requestDomains).toContain("facebook.com");
+      }
       expect(rule.condition.excludedRequestDomains).toContain("accounts.google.com");
       expect(rule.condition.domainType).toBe("thirdParty");
       expect(rule.condition.tabIds).toBeUndefined();
     }
-    for (const { rule, meaning } of notes) {
+    for (const rule of notes) {
       expect(rule.priority).toBe(NOTE_PRIORITY);
       expect(rule.condition.requestDomains).toBeUndefined();
       expect(rule.condition.excludedRequestDomains).toEqual(
         expect.arrayContaining(["facebook.com", ...SIGN_IN_AND_PAYMENT_DOMAINS]),
       );
-      expect(meaning.isNoted).toBe(true);
+      expect(meaningOfRule(rule.id)?.isNoted).toBe(true);
     }
-    expect(new Set(made.map((item) => item.rule.id)).size).toBe(made.length);
-    expect(made.map((item) => item.rule.condition.urlFilter)).toContain(
+    expect(new Set(made.map((rule) => rule.id)).size).toBe(made.length);
+    expect(made.map((rule) => rule.condition.urlFilter)).toContain(
       hex("sha256", "jane@example.com"),
     );
   });
 
   it("hold from every other site in stricter mode, leave out paused sites, and stop when off", () => {
-    const strict = savedDetailRules(1, details, {
+    const strict = savedDetailRules(details, {
       ...DEFAULT_SETTINGS,
       isStrict: true,
       pausedSites: ["oldforum.example"],
     });
-    expect(strict.every((item) => item.rule.action.type === "block")).toBe(true);
-    expect(strict[0]?.rule.condition.requestDomains).toBeUndefined();
-    expect(strict[0]?.rule.condition.excludedInitiatorDomains).toEqual(["oldforum.example"]);
-    expect(savedDetailRules(1, details, { ...DEFAULT_SETTINGS, isOn: false })).toEqual([]);
-    expect(savedDetailRules(1, NO_SAVED_DETAILS, DEFAULT_SETTINGS)).toEqual([]);
+    expect(strict.every((rule) => rule.action.type === "block")).toBe(true);
+    expect(strict[0]?.condition.requestDomains).toBeUndefined();
+    expect(strict[0]?.condition.excludedInitiatorDomains).toEqual(["oldforum.example"]);
+    expect(savedDetailRules(details, { ...DEFAULT_SETTINGS, isOn: false })).toEqual([]);
+    expect(savedDetailRules(NO_SAVED_DETAILS, DEFAULT_SETTINGS)).toEqual([]);
   });
 });
 
 describe("noted sends in the popup", () => {
   it("says what went through to a site that isn't a known tracker", () => {
     expect(notedWords(["email"], 1)).toBe(
-      "Not held: your saved email address went to a site that isn’t a known tracker. To hold it there too, turn on Hold from every other site.",
+      "Not held: your saved email address went to a site that isn’t a known tracker. To hold it there too, turn on Hold from more than trackers.",
     );
     expect(notedWords(["email", "phone", "email"], 3)).toContain(
       "email address and phone number went to a site that isn’t a known tracker, 3 times.",
@@ -133,25 +140,16 @@ describe("noted sends in the popup", () => {
   });
 
   it("counts only this page's noted matches from the saved rules", () => {
-    const state = { held: [], meanings: {}, startedAt: 1000 };
-    const saved = {
-      "1": { kind: "email" as const, how: "hashed" as const, company: "A tracker" },
-      "2": {
-        kind: "email" as const,
-        how: "hashed" as const,
-        company: "Another site",
-        isNoted: true,
-      },
-    };
+    const made = savedDetailRules({ emails: ["jane@example.com"], phones: [] }, DEFAULT_SETTINGS);
+    const held = made.find((rule) => rule.action.type === "block")?.id ?? 0;
+    const noted = made.find((rule) => rule.action.type === "allow")?.id ?? 0;
     const line = notedLineOf(
-      state,
       [
-        { ruleId: 2, rulesetId: "_dynamic", timeStamp: 2000 },
-        { ruleId: 2, rulesetId: "_dynamic", timeStamp: 500 },
-        { ruleId: 1, rulesetId: "_dynamic", timeStamp: 2000 },
-        { ruleId: 2, rulesetId: "_session", timeStamp: 2000 },
+        { ruleId: noted, timeStamp: 2000 },
+        { ruleId: noted, timeStamp: 500 },
+        { ruleId: held, timeStamp: 2000 },
       ],
-      saved,
+      1000,
     );
     expect(line).toContain("your saved email address went to a site");
     expect(line).not.toContain("times");

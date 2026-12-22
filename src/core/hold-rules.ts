@@ -5,7 +5,7 @@
  */
 import type { DetailKind } from "./disguises.ts";
 import { isThirdParty, siteOf } from "./sites.ts";
-import { type TrackerKind, trackerFor } from "./trackers.ts";
+import { type Tracker, trackerAt } from "./trackers.ts";
 import type { FoundValue, TypedMemory } from "./typed-memory.ts";
 
 /** Only passwords are held from sites that are not trackers, unless stricter mode is on. */
@@ -17,47 +17,57 @@ export interface Hold extends FoundValue {
   readonly company: string;
   /** The site the request was going to. */
   readonly site: string;
-  readonly trackerKind: TrackerKind | null;
 }
 
-/** The address a request goes to, or null when it is not a web address. */
-export function destinationOf(address: string, pageAddress: string): URL | null {
-  try {
-    const url = new URL(address, pageAddress);
-    return /^(https?|wss?):$/.test(url.protocol) ? url : null;
-  } catch {
-    return null;
-  }
+/** What deciding on a request needs from the memory of typed values. */
+export type TypedMemoryReader = Pick<TypedMemory, "isHolding" | "isHoldingPassword" | "findIn">;
+
+/** A request worth reading: where it goes, whose tracker that is, and the kinds to look for. */
+export interface Suspect {
+  readonly address: URL;
+  readonly tracker: Tracker | null;
+  readonly kinds: ReadonlySet<DetailKind> | undefined;
 }
 
 /**
- * Decide on one request: the hold, or null to let it go. `pieces` are the request's address and
- * whatever of its body could be read as text.
+ * Whether a request to an address could be held at all, before its body is read: null lets it go
+ * untouched, as for the page's own site.
  */
-export function holdFor(
-  destination: URL,
+export function suspectAt(
+  address: string,
+  pageAddress: string,
   pageHost: string,
-  pieces: readonly string[],
-  memory: TypedMemory,
+  memory: TypedMemoryReader,
   isStrict: boolean,
-): Hold | null {
-  if (!memory.isHolding || !isThirdParty(destination.hostname, pageHost)) {
+): Suspect | null {
+  if (!memory.isHolding || /^(data|blob):/i.test(address)) {
     return null;
   }
-  const tracker = trackerFor(destination.hostname);
+  const url = URL.parse(address, pageAddress);
+  if (
+    url === null ||
+    !/^(https?|wss?):$/.test(url.protocol) ||
+    !isThirdParty(url.hostname, pageHost)
+  ) {
+    return null;
+  }
+  const tracker = trackerAt(url);
   if (tracker === null && !isStrict && !memory.isHoldingPassword) {
     return null;
   }
-  const kinds = tracker !== null || isStrict ? undefined : PASSWORDS_ONLY;
-  const found = memory.findIn(pieces, kinds);
+  return {
+    address: url,
+    tracker,
+    kinds: tracker !== null || isStrict ? undefined : PASSWORDS_ONLY,
+  };
+}
+
+/** The hold for a suspect request with a body, or null when it carries nothing typed. */
+export function holdFor(suspect: Suspect, body: string, memory: TypedMemoryReader): Hold | null {
+  const found = memory.findIn([suspect.address.href, body], suspect.kinds);
   if (found === null) {
     return null;
   }
-  const site = siteOf(destination.hostname);
-  return {
-    ...found,
-    company: tracker?.tracker.company ?? site,
-    site,
-    trackerKind: tracker?.tracker.kind ?? null,
-  };
+  const site = siteOf(suspect.address.hostname);
+  return { ...found, company: suspect.tracker?.company ?? site, site };
 }

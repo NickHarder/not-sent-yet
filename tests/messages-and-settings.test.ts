@@ -6,9 +6,9 @@ import { contentMessageFrom, heldMessageFrom, showNoteMessageFrom } from "../src
 
 describe("messages", () => {
   it("accepts well-formed messages and refuses the rest", () => {
-    expect(contentMessageFrom({ type: "page-start", isPaused: false })).toEqual({
-      type: "page-start",
-      isPaused: false,
+    expect(contentMessageFrom({ type: "active", isActive: false })).toEqual({
+      type: "active",
+      isActive: false,
     });
     expect(
       contentMessageFrom({
@@ -56,6 +56,7 @@ describe("messages", () => {
       how: "hashed",
       company: "Meta",
       site: "facebook.com",
+      count: 1,
     });
     expect(heldMessageFrom({ kind: "email", how: "rot13", company: "Meta", site: "x" })).toBeNull();
     expect(heldMessageFrom({ kind: "email", how: "hashed", company: "", site: "x" })).toBeNull();
@@ -84,6 +85,8 @@ describe("settings", () => {
     const paused = withSitePaused(DEFAULT_SETTINGS, "shop.example", true);
     expect(paused.pausedSites).toEqual(["shop.example"]);
     expect(withSitePaused(paused, "shop.example", false).pausedSites).toEqual([]);
+    // Resuming a part of a paused site has to resume the site, or the switch does nothing.
+    expect(withSitePaused(paused, "checkout.shop.example", false).pausedSites).toEqual([]);
   });
 
   it("reads the total", () => {

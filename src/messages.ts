@@ -11,10 +11,13 @@ const DETAIL_KINDS = new Set<string>(["email", "phone", "password", "name", "tex
 /** Every disguise, for checking messages. */
 const HOWS = new Set<string>(["as typed", "encoded", "hashed"]);
 
-/** A page (or frame) started; its earlier values and rules are gone. */
-export interface PageStartMessage {
-  readonly type: "page-start";
-  readonly isPaused: boolean;
+/** Longest typed value sent; a longer one is cut, which still recognises it. */
+export const LONGEST_VALUE = 300;
+
+/** The page is opened or left while paused or switched off, or resumed; from the top frame. */
+export interface ActiveMessage {
+  readonly type: "active";
+  readonly isActive: boolean;
 }
 
 /** A field's value after the person typed. */
@@ -32,23 +35,50 @@ export interface ReleasedMessage {
   readonly formKey: string;
 }
 
-/** The page guard held a send. */
+/** The page guard held some sends of one kind to one company. */
 export interface HeldMessage {
   readonly type: "held";
   readonly kind: DetailKind;
   readonly how: DisguiseHow;
   readonly company: string;
   readonly site: string;
+  readonly count: number;
+}
+
+/** The page went away, after something was typed or held on it; from the top frame. */
+export interface GoneMessage {
+  readonly type: "gone";
 }
 
 /** Anything the content script sends. */
-export type ContentMessage = PageStartMessage | TypedMessage | ReleasedMessage | HeldMessage;
+export type ContentMessage =
+  | ActiveMessage
+  | TypedMessage
+  | ReleasedMessage
+  | HeldMessage
+  | GoneMessage;
 
 /** The service worker asks the top frame to show its note. */
 export interface ShowNoteMessage {
   readonly type: "show-note";
   readonly kind: DetailKind | "typing";
   readonly company: string;
+}
+
+/** The popup asks the top frame how it stands. */
+export const STATUS_REQUEST = { type: "status" } as const;
+
+/** The top frame's answer; no answer means Not Sent Yet isn't running there. */
+export interface PageStatus {
+  /** When the page started, in milliseconds since 1970. */
+  readonly startedAt: number;
+  /** Whether the page has to be reloaded for typing to be held. */
+  readonly needsReload: boolean;
+}
+
+/** Whether a message is the popup asking for the page's status. */
+export function isStatusRequest(raw: unknown): boolean {
+  return (raw as { type?: unknown } | null)?.type === STATUS_REQUEST.type;
 }
 
 /** A string no longer than a limit, or null. */
@@ -63,14 +93,16 @@ export function contentMessageFrom(raw: unknown): ContentMessage | null {
   }
   const message = raw as Record<string, unknown>;
   switch (message.type) {
-    case "page-start":
-      return typeof message.isPaused === "boolean"
-        ? { type: "page-start", isPaused: message.isPaused }
+    case "active":
+      return typeof message.isActive === "boolean"
+        ? { type: "active", isActive: message.isActive }
         : null;
+    case "gone":
+      return { type: "gone" };
     case "typed": {
       const fieldKey = shortString(message.fieldKey, 40);
       const formKey = shortString(message.formKey, 40);
-      const value = shortString(message.value, 4000);
+      const value = shortString(message.value, LONGEST_VALUE);
       const kind = shortString(message.kind, 20);
       if (fieldKey === null || formKey === null || value === null || kind === null) {
         return null;
@@ -106,7 +138,9 @@ export function heldMessageFrom(raw: unknown): HeldMessage | null {
   if (!DETAIL_KINDS.has(kind) || !HOWS.has(how) || company === "") {
     return null;
   }
-  return { type: "held", kind: kind as DetailKind, how: how as DisguiseHow, company, site };
+  const count =
+    Number.isSafeInteger(report.count) && Number(report.count) > 0 ? Number(report.count) : 1;
+  return { type: "held", kind: kind as DetailKind, how: how as DisguiseHow, company, site, count };
 }
 
 /** Check a message to the top frame; null when it is not one. */

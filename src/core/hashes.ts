@@ -235,3 +235,29 @@ export function base64Unpadded(text: string): string {
   }
   return btoa(binary).replace(/=+$/, "");
 }
+
+/** Both Base64 alphabets of a text, once when they agree: the standard one and the one for addresses. */
+function bothAlphabets(base64: string): string[] {
+  return [...new Set([base64, base64.replace(/\+/g, "-").replace(/\//g, "_")])];
+}
+
+/**
+ * The parts of a text's Base64 that stay the same wherever the text sits inside a longer encoded
+ * body, such as a tracker's Base64 JSON: one for each of the three ways it can line up with
+ * Base64's groups of three bytes, without the characters its neighbours change.
+ */
+export function base64Forms(text: string): string[] {
+  const byteCount = utf8Bytes(text).length;
+  return [0, 1, 2].flatMap((shift) => {
+    const shifted = base64Unpadded("\0".repeat(shift) + text);
+    return bothAlphabets(
+      shifted.slice(Math.ceil((shift * 8) / 6), Math.floor(((shift + byteCount) * 8) / 6)),
+    );
+  });
+}
+
+/** A hash's bytes in unpadded Base64, from its hex. */
+export function hexToBase64(hex: string): string[] {
+  const bytes = (hex.match(/../g) ?? []).map((pair) => Number.parseInt(pair, 16));
+  return bothAlphabets(btoa(String.fromCharCode(...bytes)).replace(/=+$/, ""));
+}

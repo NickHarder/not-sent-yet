@@ -1,6 +1,6 @@
 /**
  * vitest's settings for the end-to-end test alone (`npm run e2e`): the built extension in Chromium,
- * one saved page at a time, with the time a browser needs to start.
+ * with the time a browser needs to start.
  */
 import { defineConfig } from "vitest/config";
 
@@ -10,6 +10,7 @@ export default defineConfig({
     environment: "node",
     testTimeout: 60_000,
     hookTimeout: 60_000,
-    fileParallelism: false,
+    // Each file has its own browser; more than three at once would crowd a small machine.
+    maxWorkers: 3,
   },
 });

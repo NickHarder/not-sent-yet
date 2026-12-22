@@ -10,6 +10,8 @@ const SECOND_LEVEL_SUFFIXES = new Set([
   "co",
   "com",
   "edu",
+  "go",
+  "gob",
   "gov",
   "ltd",
   "me",
@@ -19,6 +21,7 @@ const SECOND_LEVEL_SUFFIXES = new Set([
   "org",
   "plc",
   "sch",
+  "nom",
 ]);
 
 /** The site a host name belongs to, lowercased, without a trailing dot. */
@@ -36,6 +39,11 @@ export function siteOf(hostName: string): string {
       ? 3
       : 2;
   return labels.slice(-keep).join(".");
+}
+
+/** Whether a host is a number rather than a name, as a router's page is: it has no subdomains. */
+function isNumericHost(host: string): boolean {
+  return /^[\d.]+$/.test(host) || host.startsWith("[");
 }
 
 /** Whether two host names belong to different sites. */
@@ -59,5 +67,7 @@ export function isInSite(hostName: string, site: string): boolean {
  * itself and every subdomain, on any scheme.
  */
 export function excludePatternsFor(sites: readonly string[]): string[] {
-  return sites.flatMap((site) => [`*://${site}/*`, `*://*.${site}/*`]);
+  return sites.flatMap((site) =>
+    isNumericHost(site) ? [`*://${site}/*`] : [`*://${site}/*`, `*://*.${site}/*`],
+  );
 }

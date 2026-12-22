@@ -3,7 +3,7 @@
  * stricter mode, and the lifetime count. What it says comes from `popup-view.ts`.
  */
 
-import { SAVED_MEANINGS_KEY, tabStateKey } from "./background-keys.ts";
+import { countedKey, tabStateKey } from "./background-keys.ts";
 import { SAVED_DETAILS_KEY, savedDetailsFrom } from "./core/saved-details.ts";
 import {
   SETTINGS_KEY,
@@ -14,12 +14,9 @@ import {
   withSitePaused,
 } from "./core/settings.ts";
 import { isInSite } from "./core/sites.ts";
-import {
-  type MatchedRule,
-  popupView,
-  type SavedMeanings,
-  type TabStateForPopup,
-} from "./popup-view.ts";
+import type { HeldEntry } from "./core/wording.ts";
+import { type PageStatus, STATUS_REQUEST } from "./messages.ts";
+import { countOf, heldEntries, type MatchedRule, popupView } from "./popup-view.ts";
 
 /** Thrown when the popup's page lacks an element its script draws into. */
 class PopupElementMissingError extends Error {
@@ -46,7 +43,6 @@ const siteSection = popupElement("site-section", HTMLElement);
 const siteSwitch = popupElement("site-switch", HTMLButtonElement);
 const siteLabel = popupElement("site-label", HTMLSpanElement);
 const strictSwitch = popupElement("strict-switch", HTMLButtonElement);
-const reloadRow = popupElement("reload-row", HTMLDivElement);
 const reloadButton = popupElement("reload", HTMLButtonElement);
 const totalLine = popupElement("total", HTMLParagraphElement);
 const notedLine = popupElement("noted", HTMLParagraphElement);
@@ -70,7 +66,6 @@ async function matchedRules(tabId: number): Promise<MatchedRule[]> {
     const result = await chrome.declarativeNetRequest.getMatchedRules({ tabId });
     return result.rulesMatchedInfo.map((info) => ({
       ruleId: info.rule.ruleId,
-      rulesetId: info.rule.rulesetId,
       timeStamp: info.timeStamp,
     }));
   } catch {
@@ -84,11 +79,49 @@ async function readSettings(): Promise<Settings> {
   return settingsFrom(stored[SETTINGS_KEY]);
 }
 
-/** Save the settings and offer to reload the tab, since the page guard starts with a page. */
+/** Ask the page how it stands; null when Not Sent Yet isn't running in it. */
+async function pageStatus(tabId: number): Promise<PageStatus | null> {
+  try {
+    return (await chrome.tabs.sendMessage(tabId, STATUS_REQUEST, { frameId: 0 })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** How long a page takes to act on changed settings before it is asked again, in milliseconds. */
+const SETTLING_MILLISECONDS = 150;
+
+/** Save the settings, which the page applies at once, and draw what it says then. */
 async function saveSettings(settings: Settings): Promise<void> {
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
-  reloadRow.hidden = false;
+  await new Promise((resolve) => setTimeout(resolve, SETTLING_MILLISECONDS));
   await draw();
+}
+
+/**
+ * Add the sends Chrome's network rules held on this page to the lifetime total: only the popup may
+ * ask Chrome for them. Returns the total.
+ */
+async function totalWithMatches(
+  tabId: number,
+  startedAt: number,
+  matched: readonly MatchedRule[],
+): Promise<number> {
+  const key = countedKey(tabId);
+  const [local, session] = await Promise.all([
+    chrome.storage.local.get(TOTAL_KEY),
+    chrome.storage.session.get(key),
+  ]);
+  const total = totalFrom(local[TOTAL_KEY]);
+  const before = session[key] as { startedAt: number; count: number } | undefined;
+  const count = countOf(heldEntries([], matched, startedAt));
+  const added = count - (before?.startedAt === startedAt ? before.count : 0);
+  if (added <= 0) {
+    return total;
+  }
+  await chrome.storage.session.set({ [key]: { startedAt, count } });
+  await chrome.storage.local.set({ [TOTAL_KEY]: total + added });
+  return total + added;
 }
 
 /** Read everything and draw the popup. */
@@ -96,36 +129,32 @@ async function draw(): Promise<void> {
   const [settings, tab, stored] = await Promise.all([
     readSettings(),
     currentTab(),
-    chrome.storage.local.get([TOTAL_KEY, SAVED_MEANINGS_KEY, SAVED_DETAILS_KEY]),
+    chrome.storage.local.get([TOTAL_KEY, SAVED_DETAILS_KEY]),
   ]);
-  const savedMeanings = (stored[SAVED_MEANINGS_KEY] as SavedMeanings | undefined) ?? {};
   const details = savedDetailsFrom(stored[SAVED_DETAILS_KEY]);
   const tabId = tab?.id;
-  let state: TabStateForPopup | null = null;
+  let held: readonly HeldEntry[] = [];
   let matched: MatchedRule[] = [];
+  let status: PageStatus | null = null;
+  let total = totalFrom(stored[TOTAL_KEY]);
   if (tabId !== undefined) {
     const key = tabStateKey(tabId);
-    const storedState = await chrome.storage.session.get(key);
-    state = (storedState[key] as TabStateForPopup | undefined) ?? null;
-    matched = await matchedRules(tabId);
+    const [session, matches, answer] = await Promise.all([
+      chrome.storage.session.get(key),
+      matchedRules(tabId),
+      pageStatus(tabId),
+    ]);
+    held = (session[key] as { held: readonly HeldEntry[] } | undefined)?.held ?? [];
+    matched = matches;
+    status = answer;
+    if (status !== null) {
+      total = await totalWithMatches(tabId, status.startedAt, matched);
+    }
   }
   const address = tab?.url ?? null;
-  let host = "";
-  try {
-    host = address === null ? "" : new URL(address).hostname;
-  } catch {
-    host = "";
-  }
+  const host = (address === null ? null : URL.parse(address))?.hostname ?? "";
   const isPaused = settings.pausedSites.some((site) => isInSite(host, site));
-  const view = popupView({
-    address,
-    state,
-    matched,
-    savedMeanings,
-    isOn: settings.isOn,
-    isPaused,
-    total: totalFrom(stored[TOTAL_KEY]),
-  });
+  const view = popupView({ address, held, matched, status, isOn: settings.isOn, isPaused, total });
 
   showSwitch(mainSwitch, settings.isOn);
   headline.textContent = view.headline;
@@ -151,6 +180,7 @@ async function draw(): Promise<void> {
   siteLabel.textContent = view.site === null ? "Hold on this site" : `Hold on ${view.site}`;
   showSwitch(siteSwitch, !isPaused);
   showSwitch(strictSwitch, settings.isStrict);
+  reloadButton.hidden = !view.needsReload;
   siteSwitch.disabled = !settings.isOn;
   strictSwitch.disabled = !settings.isOn;
   totalLine.textContent = view.totalLine;
@@ -171,5 +201,14 @@ async function draw(): Promise<void> {
     }
   };
 }
+
+// A page may still be sending as the popup opens: keep the list true.
+chrome.storage.session.onChanged.addListener((changes) => {
+  void currentTab().then((tab) => {
+    if (tab?.id !== undefined && tabStateKey(tab.id) in changes) {
+      void draw();
+    }
+  });
+});
 
 void draw();

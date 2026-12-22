@@ -2,37 +2,23 @@
  * What the popup shows for a tab, worked out from the service worker's state for it and from the
  * network rules Chrome says matched there, so it is tested without a browser.
  */
-import type { RuleMeaning } from "./core/network-rules.ts";
+import { meaningOfRule, type RuleMeaning } from "./core/network-rules.ts";
 import { siteNameOf } from "./core/sites.ts";
 import {
   entryDetailWords,
   entryWhoWords,
   type HeldEntry,
   notedWords,
-  tabHeadline,
-  tabSubline,
+  type TabStanding,
+  tabWords,
   totalWords,
 } from "./core/wording.ts";
+import type { PageStatus } from "./messages.ts";
 
 /** A matched network rule, as `chrome.declarativeNetRequest.getMatchedRules` reports it. */
 export interface MatchedRule {
   readonly ruleId: number;
-  /** "_session" for a tab's typed details, "_dynamic" for saved details. */
-  readonly rulesetId: string;
   readonly timeStamp: number;
-}
-
-/** What each saved-detail rule stands for, by rule id, as the service worker keeps it. */
-export type SavedMeanings = Readonly<Record<string, RuleMeaning>>;
-
-/** The ruleset Chrome reports for rules added with `updateDynamicRules`. */
-export const SAVED_RULESET = "_dynamic";
-
-/** The part of a tab's state the popup reads. */
-export interface TabStateForPopup {
-  readonly held: readonly HeldEntry[];
-  readonly meanings: Readonly<Record<string, RuleMeaning>>;
-  readonly startedAt: number;
 }
 
 /** One line of the popup's list: every send of one detail to one company, the newest first. */
@@ -53,68 +39,53 @@ export interface PopupView {
   readonly site: string | null;
   /** Saved details let through to a site that isn't a known tracker, in words; empty when none. */
   readonly notedLine: string;
+  /** Whether to offer a reload, because the page can't hold anything until then. */
+  readonly needsReload: boolean;
 }
 
 /** Most lines listed; the headline still counts them all. */
 export const MOST_LINES = 8;
 
-/** The meaning of a matched rule, from the tab's rules or the saved details' rules. */
-function meaningOf(
-  match: MatchedRule,
-  state: TabStateForPopup,
-  savedMeanings: SavedMeanings,
-): RuleMeaning | undefined {
-  const meanings = match.rulesetId === SAVED_RULESET ? savedMeanings : state.meanings;
-  return meanings[String(match.ruleId)];
-}
-
-/** Matched rules of this page, with their meanings. */
-function pageMatches(
-  state: TabStateForPopup,
+/** Matched rules since a moment, with their meanings. */
+function matchesSince(
+  startedAt: number,
   matched: readonly MatchedRule[],
-  savedMeanings: SavedMeanings,
-): { match: MatchedRule; meaning: RuleMeaning }[] {
-  return matched
-    .filter((match) => match.timeStamp >= state.startedAt)
-    .flatMap((match) => {
-      const meaning = meaningOf(match, state, savedMeanings);
-      return meaning === undefined ? [] : [{ match, meaning }];
-    });
+): { at: number; meaning: RuleMeaning }[] {
+  return matched.flatMap(({ ruleId, timeStamp }) => {
+    const meaning = timeStamp >= startedAt ? meaningOfRule(ruleId) : undefined;
+    return meaning === undefined ? [] : [{ at: timeStamp, meaning }];
+  });
 }
 
-/** The held sends of a tab, the guard's and the network rules', newest first. */
+/** A page's held sends, the guard's and the network rules', newest first. */
 export function heldEntries(
-  state: TabStateForPopup | null,
+  held: readonly HeldEntry[],
   matched: readonly MatchedRule[],
-  savedMeanings: SavedMeanings = {},
+  startedAt: number,
 ): HeldEntry[] {
-  if (state === null) {
-    return [];
-  }
-  const fromRules: HeldEntry[] = pageMatches(state, matched, savedMeanings)
+  const fromRules: HeldEntry[] = matchesSince(startedAt, matched)
     .filter(({ meaning }) => meaning.isNoted !== true)
-    .map(({ match, meaning }) => ({
-      kind: meaning.kind,
-      how: meaning.how,
-      company: meaning.company,
+    .map(({ at, meaning: { kind, how, company } }) => ({
+      kind,
+      how,
+      company,
       site: "",
-      at: match.timeStamp,
+      at,
+      count: 1,
     }));
-  return [...state.held, ...fromRules].sort((first, second) => second.at - first.at);
+  return [...held.filter((entry) => entry.at >= startedAt), ...fromRules].sort(
+    (first, second) => second.at - first.at,
+  );
+}
+
+/** How many sends these entries stand for. */
+export function countOf(entries: readonly HeldEntry[]): number {
+  return entries.reduce((sum, entry) => sum + entry.count, 0);
 }
 
 /** The popup's line about saved details let through on this page; empty when none were. */
-export function notedLineOf(
-  state: TabStateForPopup | null,
-  matched: readonly MatchedRule[],
-  savedMeanings: SavedMeanings,
-): string {
-  if (state === null) {
-    return "";
-  }
-  const noted = pageMatches(state, matched, savedMeanings).filter(
-    ({ meaning }) => meaning.isNoted === true,
-  );
+export function notedLineOf(matched: readonly MatchedRule[], startedAt: number): string {
+  const noted = matchesSince(startedAt, matched).filter(({ meaning }) => meaning.isNoted === true);
   return notedWords(
     noted.map(({ meaning }) => meaning.kind),
     noted.length,
@@ -131,9 +102,9 @@ export function linesOf(entries: readonly HeldEntry[], locale?: string): PopupLi
     const key = `${entryDetailWords(entry)}\u0000${entry.company}`;
     const group = groups.get(key);
     if (group === undefined) {
-      groups.set(key, { newest: entry, count: 1 });
+      groups.set(key, { newest: entry, count: entry.count });
     } else {
-      group.count += 1;
+      group.count += entry.count;
       if (entry.at > group.newest.at) {
         group.newest = entry;
       }
@@ -148,34 +119,47 @@ export function linesOf(entries: readonly HeldEntry[], locale?: string): PopupLi
     }));
 }
 
+/** Hosts Chrome runs no extension's scripts on. */
+const CLOSED_HOSTS = new Set(["chromewebstore.google.com", "chrome.google.com"]);
+
 /** The popup for a tab at an address, with the settings and the lifetime total. */
 export function popupView(options: {
   readonly address: string | null;
-  readonly state: TabStateForPopup | null;
+  /** What the page guard held in the tab. */
+  readonly held: readonly HeldEntry[];
   readonly matched: readonly MatchedRule[];
-  readonly savedMeanings?: SavedMeanings;
+  /** The page's own answer; null when Not Sent Yet isn't running in it. */
+  readonly status: PageStatus | null;
   readonly isOn: boolean;
   readonly isPaused: boolean;
   readonly total: number;
   readonly locale?: string;
 }): PopupView {
-  let site: string | null = null;
-  if (options.address !== null) {
-    try {
-      const url = new URL(options.address);
-      site = /^https?:$/.test(url.protocol) ? siteNameOf(url.hostname) : null;
-    } catch {
-      site = null;
-    }
+  const { address, status, isOn, isPaused } = options;
+  const url = address === null ? null : URL.parse(address);
+  const isWebPage = url !== null && /^https?:$/.test(url.protocol);
+  let standing: TabStanding = "holding";
+  if (!isWebPage) {
+    standing = "not a web page";
+  } else if (CLOSED_HOSTS.has(url.hostname)) {
+    standing = "closed to extensions";
+  } else if (!isOn) {
+    standing = "off";
+  } else if (isPaused) {
+    standing = "paused";
+  } else if (status === null || status.needsReload) {
+    standing = "needs reload";
   }
-  const savedMeanings = options.savedMeanings ?? {};
-  const entries = site === null ? [] : heldEntries(options.state, options.matched, savedMeanings);
+  const site = isWebPage && standing !== "closed to extensions" ? siteNameOf(url.hostname) : null;
+  const startedAt = status?.startedAt ?? Number.POSITIVE_INFINITY;
+  const entries =
+    standing === "holding" ? heldEntries(options.held, options.matched, startedAt) : [];
   return {
+    ...tabWords(standing, site ?? "", countOf(entries)),
     site,
-    headline: tabHeadline(site, entries.length),
-    subline: site === null ? "" : tabSubline(entries.length, options.isPaused, options.isOn),
     lines: linesOf(entries, options.locale).slice(0, MOST_LINES),
     totalLine: totalWords(options.total),
-    notedLine: site === null ? "" : notedLineOf(options.state, options.matched, savedMeanings),
+    notedLine: standing === "holding" ? notedLineOf(options.matched, startedAt) : "",
+    needsReload: standing === "needs reload",
   };
 }

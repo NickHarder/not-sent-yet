@@ -2,18 +2,16 @@
  * The service worker: registers the page guard in the page's own world (or not, when switched off
  * or paused on a site), turns typed values into Chrome network rules for their tab, removes them
  * when the form is sent or the page goes, keeps each tab's list of held sends for the popup, and
- * counts holds on the toolbar icon.
+ * counts holds on the toolbar icon. A page where nothing is typed or held never wakes it.
  *
  * Its per-tab state is kept in `chrome.storage.session` (memory only, never on disk), so it survives
  * the worker being stopped. That state holds rule ids and words, never a typed value; the values
  * live only inside the rules, which Chrome keeps in memory and clears on restart.
  */
 
-import { SAVED_MEANINGS_KEY, tabStateKey } from "./background-keys.ts";
-import type { DetailKind } from "./core/disguises.ts";
+import { countedKey, tabStateKey } from "./background-keys.ts";
 import {
   type NetworkRule,
-  type RuleMeaning,
   recorderRules,
   savedDetailRules,
   valueRules,
@@ -29,12 +27,18 @@ import {
 } from "./core/settings.ts";
 import { excludePatternsFor } from "./core/sites.ts";
 import type { HeldEntry } from "./core/wording.ts";
-import { type ContentMessage, contentMessageFrom, type ShowNoteMessage } from "./messages.ts";
+import {
+  type ContentMessage,
+  contentMessageFrom,
+  type HeldMessage,
+  type ShowNoteMessage,
+  type TypedMessage,
+} from "./messages.ts";
 
 /** The page guard's registration id. */
 const GUARD_ID = "page-guard";
 
-/** Most held sends listed for one tab. */
+/** Most different holds (a detail to a company) listed for one tab. */
 const MOST_HELD_LISTED = 50;
 
 /** The family's deep accent, for the count on the icon. */
@@ -48,35 +52,22 @@ interface FieldRules {
 }
 
 /** What the service worker keeps about one tab. */
-export interface TabState {
+interface TabState {
   /** Rules of each field, by `<frameId>:<fieldKey>`. */
   fields: Record<string, FieldRules>;
   /** The rules pausing session recorders, while any field has unsent typing. */
-  recorderRuleIds: number[];
-  /** What every rule made for this page stands for, by rule id, kept after release for the popup. */
-  meanings: Record<string, RuleMeaning>;
-  /** Sends the page guard held on this page. */
+  recorderRuleIds: readonly number[];
+  /** Sends the page guard held on this page, one entry a detail and company, newest first. */
   held: HeldEntry[];
   /** Whether the page note was shown on this page. */
   hasShownNote: boolean;
-  /** When the page started, in milliseconds, so older rule matches are not listed. */
-  startedAt: number;
 }
 
-/** Where the next free rule id is kept. */
-const NEXT_RULE_ID_KEY = "nextRuleId";
+/** Where the next free rule serial number is kept. */
+const NEXT_SERIAL_KEY = "nextRuleSerial";
 
-/** A fresh tab state. */
-function emptyTabState(): TabState {
-  return {
-    fields: {},
-    recorderRuleIds: [],
-    meanings: {},
-    held: [],
-    hasShownNote: false,
-    startedAt: Date.now(),
-  };
-}
+/** The form key that releases every form in a frame, as the content script sends it. */
+const EVERY_FORM_KEY = "*";
 
 /** Read the settings. */
 async function readSettings(): Promise<Settings> {
@@ -88,22 +79,19 @@ async function readSettings(): Promise<Settings> {
 async function readTab(tabId: number): Promise<TabState> {
   const key = tabStateKey(tabId);
   const stored = await chrome.storage.session.get(key);
-  const state = stored[key] as TabState | undefined;
-  return state ?? emptyTabState();
+  return (
+    (stored[key] as TabState | undefined) ?? {
+      fields: {},
+      recorderRuleIds: [],
+      held: [],
+      hasShownNote: false,
+    }
+  );
 }
 
 /** Write a tab's state. */
 async function writeTab(tabId: number, state: TabState): Promise<void> {
   await chrome.storage.session.set({ [tabStateKey(tabId)]: state });
-}
-
-/** Take `count` fresh rule ids. */
-async function takeRuleIds(count: number): Promise<number> {
-  const stored = await chrome.storage.session.get(NEXT_RULE_ID_KEY);
-  const first =
-    typeof stored[NEXT_RULE_ID_KEY] === "number" ? (stored[NEXT_RULE_ID_KEY] as number) : 1;
-  await chrome.storage.session.set({ [NEXT_RULE_ID_KEY]: first + count });
-  return first;
 }
 
 /** Add and remove session rules, ignoring failure (a full rule budget only weakens the second layer). */
@@ -141,51 +129,69 @@ async function releaseFields(
 }
 
 /** Hold a typed value: replace its field's rules, and pause recorders in the tab. */
-async function holdTyped(
-  tabId: number,
-  frameId: number,
-  message: { fieldKey: string; formKey: string; kind: DetailKind; value: string },
-): Promise<void> {
-  const settings = await readSettings();
-  const state = await readTab(tabId);
+async function holdTyped(tabId: number, frameId: number, message: TypedMessage): Promise<void> {
+  const [settings, state, stored] = await Promise.all([
+    readSettings(),
+    readTab(tabId),
+    chrome.storage.session.get(NEXT_SERIAL_KEY),
+  ]);
+  let serial = Number(stored[NEXT_SERIAL_KEY] ?? 0);
   const fieldId = `${frameId}:${message.fieldKey}`;
-  const oldIds = state.fields[fieldId]?.ruleIds ?? [];
-  const firstId = await takeRuleIds(64);
-  const made = valueRules(firstId, tabId, message.value, message.kind, settings.isStrict);
-  const added = made.map((item) => item.rule);
-  if (state.recorderRuleIds.length === 0 && made.length > 0) {
-    const recorders = recorderRules(await takeRuleIds(64), tabId);
-    added.push(...recorders.map((item) => item.rule));
-    state.recorderRuleIds = recorders.map((item) => item.rule.id);
-    for (const item of recorders) {
-      state.meanings[String(item.rule.id)] = item.meaning;
-    }
-  }
-  for (const item of made) {
-    state.meanings[String(item.rule.id)] = item.meaning;
-  }
-  if (made.length === 0) {
+  const removedIds = [...(state.fields[fieldId]?.ruleIds ?? [])];
+  const added = valueRules(serial, tabId, message.value, message.kind, settings.isStrict);
+  serial += added.length;
+  if (added.length === 0) {
     delete state.fields[fieldId];
   } else {
-    state.fields[fieldId] = {
-      frameId,
-      formKey: message.formKey,
-      ruleIds: made.map((item) => item.rule.id),
-    };
+    const ruleIds = added.map((rule) => rule.id);
+    state.fields[fieldId] = { frameId, formKey: message.formKey, ruleIds };
   }
-  await updateRules(added, oldIds);
-  if (Object.keys(state.fields).length === 0 && state.recorderRuleIds.length > 0) {
-    await updateRules([], state.recorderRuleIds);
+  const hasTyping = Object.keys(state.fields).length > 0;
+  if (hasTyping && state.recorderRuleIds.length === 0) {
+    const pauses = recorderRules(serial, tabId);
+    serial += pauses.length;
+    added.push(...pauses);
+    state.recorderRuleIds = pauses.map((rule) => rule.id);
+  } else if (!hasTyping) {
+    removedIds.push(...state.recorderRuleIds);
     state.recorderRuleIds = [];
   }
-  await writeTab(tabId, state);
+  if (added.length > 0 || removedIds.length > 0) {
+    await updateRules(added, removedIds);
+    await chrome.storage.session.set({
+      [tabStateKey(tabId)]: state,
+      [NEXT_SERIAL_KEY]: serial,
+    });
+  }
 }
 
 /** Forget a tab: its rules and its state. */
 async function forgetTab(tabId: number): Promise<void> {
+  await releaseFields(await readTab(tabId), () => true);
+  await chrome.storage.session.remove([tabStateKey(tabId), countedKey(tabId)]);
+}
+
+/** List some held sends, count them on the icon and in the total, and show the page note once. */
+async function recordHeld(tabId: number, message: HeldMessage): Promise<void> {
+  const { kind, how, company, site, count } = message;
   const state = await readTab(tabId);
-  await releaseFields(state, () => true);
-  await chrome.storage.session.remove(tabStateKey(tabId));
+  const isSame = (entry: HeldEntry): boolean =>
+    entry.kind === kind && entry.how === how && entry.company === company && entry.site === site;
+  const before = state.held.find(isSame)?.count ?? 0;
+  const entry: HeldEntry = { kind, how, company, site, at: Date.now(), count: before + count };
+  state.held = [entry, ...state.held.filter((other) => !isSame(other))].slice(0, MOST_HELD_LISTED);
+  const isFirst = !state.hasShownNote;
+  state.hasShownNote = true;
+  await writeTab(tabId, state);
+  const stored = await chrome.storage.local.get([TOTAL_KEY, SETTINGS_KEY]);
+  await chrome.storage.local.set({ [TOTAL_KEY]: totalFrom(stored[TOTAL_KEY]) + count });
+  await chrome.declarativeNetRequest.setExtensionActionOptions({
+    tabUpdate: { tabId, increment: count },
+  });
+  if (isFirst && settingsFrom(stored[SETTINGS_KEY]).showsPageNote) {
+    const note: ShowNoteMessage = { type: "show-note", kind, company };
+    await chrome.tabs.sendMessage(tabId, note, { frameId: 0 }).catch(() => undefined);
+  }
 }
 
 /** Show the icon as off (grey) for a tab, or for every tab when `tabId` is undefined. */
@@ -205,107 +211,75 @@ async function showIconState(isActive: boolean, tabId?: number): Promise<void> {
 /** Handle one message from a content script. */
 async function handle(message: ContentMessage, tabId: number, frameId: number): Promise<void> {
   switch (message.type) {
-    case "page-start": {
-      if (frameId === 0) {
+    case "active":
+      await showIconState(message.isActive, tabId);
+      if (!message.isActive) {
         await forgetTab(tabId);
-        await writeTab(tabId, emptyTabState());
-        const settings = await readSettings();
-        await showIconState(settings.isOn && !message.isPaused, tabId);
-      } else {
-        const state = await readTab(tabId);
-        await releaseFields(state, (fieldRules) => fieldRules.frameId === frameId);
-        await writeTab(tabId, state);
       }
       return;
-    }
     case "typed":
       await holdTyped(tabId, frameId, message);
       return;
     case "released": {
       const state = await readTab(tabId);
+      if (Object.keys(state.fields).length === 0) {
+        return;
+      }
       await releaseFields(
         state,
         (fieldRules) =>
           fieldRules.frameId === frameId &&
-          (message.formKey === "*" || fieldRules.formKey === message.formKey),
+          (message.formKey === EVERY_FORM_KEY || fieldRules.formKey === message.formKey),
       );
       await writeTab(tabId, state);
       return;
     }
-    case "held": {
-      const state = await readTab(tabId);
-      const entry: HeldEntry = {
-        kind: message.kind,
-        how: message.how,
-        company: message.company,
-        site: message.site,
-        at: Date.now(),
-      };
-      state.held = [entry, ...state.held].slice(0, MOST_HELD_LISTED);
-      const shouldShowNote = !state.hasShownNote;
-      state.hasShownNote = true;
-      await writeTab(tabId, state);
-      const stored = await chrome.storage.local.get(TOTAL_KEY);
-      await chrome.storage.local.set({ [TOTAL_KEY]: totalFrom(stored[TOTAL_KEY]) + 1 });
-      await chrome.declarativeNetRequest.setExtensionActionOptions({
-        tabUpdate: { tabId, increment: 1 },
-      });
-      const settings = await readSettings();
-      if (shouldShowNote && settings.showsPageNote) {
-        const note: ShowNoteMessage = {
-          type: "show-note",
-          kind: message.kind,
-          company: message.company,
-        };
-        await chrome.tabs.sendMessage(tabId, note, { frameId: 0 }).catch(() => undefined);
-      }
+    case "held":
+      await recordHeld(tabId, message);
       return;
-    }
+    case "gone":
+      await forgetTab(tabId);
+      return;
   }
 }
 
 /** Register the page guard for the current settings, or unregister it when switched off. */
 async function registerGuard(settings: Settings): Promise<void> {
-  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [GUARD_ID] });
-  if (registered.length > 0) {
-    await chrome.scripting.unregisterContentScripts({ ids: [GUARD_ID] });
-  }
+  const [registered] = await chrome.scripting.getRegisteredContentScripts({ ids: [GUARD_ID] });
   if (!settings.isOn) {
+    if (registered !== undefined) {
+      await chrome.scripting.unregisterContentScripts({ ids: [GUARD_ID] });
+    }
     return;
   }
-  const excludeMatches = excludePatternsFor(settings.pausedSites);
-  await chrome.scripting.registerContentScripts([
-    {
-      id: GUARD_ID,
-      js: [settings.isStrict ? "page-guard-strict.js" : "page-guard.js"],
-      world: "MAIN",
-      matches: ["<all_urls>"],
-      ...(excludeMatches.length > 0 ? { excludeMatches } : {}),
-      allFrames: true,
-      matchOriginAsFallback: true,
-      runAt: "document_start",
-      persistAcrossSessions: true,
-    },
-  ]);
+  const guard: chrome.scripting.RegisteredContentScript = {
+    id: GUARD_ID,
+    js: ["page-guard.js"],
+    world: "MAIN",
+    matches: ["<all_urls>"],
+    excludeMatches: excludePatternsFor(settings.pausedSites),
+    allFrames: true,
+    matchOriginAsFallback: true,
+    runAt: "document_start",
+    persistAcrossSessions: true,
+  };
+  // Changed in place when it is there, so no page opens without it in between.
+  await (registered === undefined
+    ? chrome.scripting.registerContentScripts([guard])
+    : chrome.scripting.updateContentScripts([guard]));
 }
 
-/**
- * Replace the rules for saved details, which apply to every tab, with ones for these details and
- * settings, and keep what each stands for so the popup can name it.
- */
+/** Replace the rules for saved details, which apply to every tab. */
 async function applySavedDetails(details: SavedDetails, settings: Settings): Promise<void> {
-  const made = savedDetailRules(1, details, settings);
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
   try {
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: existing.map((rule) => rule.id),
-      addRules: made.map((item) => item.rule) as chrome.declarativeNetRequest.Rule[],
+      addRules: savedDetailRules(details, settings) as chrome.declarativeNetRequest.Rule[],
     });
   } catch (error) {
     console.warn("Not Sent Yet could not update the rules for your saved details:", error);
   }
-  const meanings = Object.fromEntries(made.map((item) => [String(item.rule.id), item.meaning]));
-  await chrome.storage.local.set({ [SAVED_MEANINGS_KEY]: meanings });
 }
 
 /** Read the saved details. */

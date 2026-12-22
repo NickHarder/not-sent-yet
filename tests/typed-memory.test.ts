@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/core/hashes.ts";
 import {
   decodedForMatching,
-  MOST_VERSIONS_PER_FIELD,
+  MOST_DISGUISES_PER_FIELD,
   TypedMemory,
 } from "../src/core/typed-memory.ts";
 
@@ -69,13 +69,40 @@ describe("TypedMemory", () => {
     expect(memory.isHoldingPassword).toBe(true);
   });
 
+  it("doesn't take a short value inside a longer word, or a field's name, for the typed one", () => {
+    const memory = new TypedMemory();
+    memory.remember("1", "login", "password", "pass");
+    for (const body of ["hasPassport=1", '{"pass":"other"}', "pass=other", "/passenger.js"]) {
+      expect(memory.findIn([body]), body).toBeNull();
+    }
+    for (const body of ["p=pass&x=1", '{"p":"pass"}', "p=pass", "%7B%22p%22%3A%22pass%22%7D"]) {
+      expect(memory.findIn([body]), body).toEqual({ kind: "password", how: "as typed" });
+    }
+  });
+
+  it("doesn't take a search's first words for a page title that holds them", () => {
+    const memory = new TypedMemory();
+    memory.remember("1", "search", "text", "running s");
+    expect(memory.findIn(["dt=Running%20Socks%20for%20Men"])).toBeNull();
+    expect(memory.findIn(["q=running+s&page=1"])).not.toBeNull();
+    expect(memory.findIn(["q=running%20s%20"])).not.toBeNull();
+  });
+
+  it("finds an email inside a tracker's Base64 JSON", () => {
+    const body = Buffer.from('{"event":"typed","email":"jane.doe@example.com"}').toString("base64");
+    expect(memoryWithTypedEmail().findIn([`data=${encodeURIComponent(body)}`])).toEqual({
+      kind: "email",
+      how: "encoded",
+    });
+  });
+
   it("keeps at most a set number of versions per field, the newest", () => {
     const memory = new TypedMemory();
-    for (let index = 0; index < MOST_VERSIONS_PER_FIELD + 20; index += 1) {
+    for (let index = 0; index < MOST_DISGUISES_PER_FIELD + 20; index += 1) {
       memory.remember("1", "f", "text", `value number ${index}`);
     }
     expect(memory.findIn(["value number 0&"])).toBeNull();
-    expect(memory.findIn([`value number ${MOST_VERSIONS_PER_FIELD + 19}`])).not.toBeNull();
+    expect(memory.findIn([`value number ${MOST_DISGUISES_PER_FIELD + 19}`])).not.toBeNull();
   });
 });
 

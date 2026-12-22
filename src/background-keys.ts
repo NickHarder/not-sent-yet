@@ -1,6 +1,6 @@
 /**
- * Where the service worker keeps each tab's state in `chrome.storage.session`, shared with the
- * popup, which reads it.
+ * Where a tab's state is kept in `chrome.storage.session`, shared by the service worker, which
+ * writes it, and the popup.
  */
 
 /** Where a tab's state is kept. */
@@ -8,8 +8,7 @@ export function tabStateKey(tabId: number): string {
   return `tab:${tabId}`;
 }
 
-/**
- * Where the service worker keeps what each saved-detail rule stands for, in
- * `chrome.storage.local`, for the popup. Words only, never a detail.
- */
-export const SAVED_MEANINGS_KEY = "savedRuleMeanings";
+/** Where the popup keeps how many of a tab's network-rule holds the total already counts. */
+export function countedKey(tabId: number): string {
+  return `counted:${tabId}`;
+}

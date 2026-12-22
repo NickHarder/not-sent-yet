@@ -3,7 +3,7 @@
  * address, Base64, or hashed the way ad platforms ask sites to hash email addresses and phone
  * numbers. Each disguise keeps how it was made, so the popup can say "Email address, hashed".
  */
-import { base64Unpadded, md5Hex, sha1Hex, sha256Hex } from "./hashes.ts";
+import { base64Forms, base64Unpadded, hexToBase64, md5Hex, sha1Hex, sha256Hex } from "./hashes.ts";
 
 /** The kinds of detail Not Sent Yet tells apart; the popup names each in words. */
 export type DetailKind = "email" | "phone" | "password" | "name" | "text";
@@ -15,16 +15,33 @@ export type DisguiseHow = "as typed" | "encoded" | "hashed";
 export interface Disguise {
   readonly text: string;
   readonly how: DisguiseHow;
+  /**
+   * True for a form so short or common that finding it inside a longer word proves nothing: "pass"
+   * is in "passenger". It counts only as a whole value, such as `p=pass&` or `"pass"`.
+   */
+  readonly isWholeValue: boolean;
 }
 
 /** Shortest plain text, in characters, that counts as typed text worth holding. */
-export const SHORTEST_TEXT = 5;
+const SHORTEST_TEXT = 5;
+
+/** Shortest password: a four-digit PIN. */
+const SHORTEST_PASSWORD = 4;
 
 /** Shortest value of any other kind, in characters. */
-export const SHORTEST_DETAIL = 3;
+const SHORTEST_DETAIL = 3;
 
-/** Shortest value whose Base64 form is worth looking for: shorter ones match by chance. */
-const SHORTEST_FOR_BASE64 = 6;
+/** Longest start of a value that is looked for; the rest adds nothing to recognising it. */
+export const LONGEST_SEARCHED = 40;
+
+/** Shortest value of any kind that is telling wherever it appears, inside other text too. */
+const SHORTEST_TELLING_TEXT = 24;
+
+/** Shortest password that is telling anywhere, when it is more than one plain word. */
+const SHORTEST_TELLING_PASSWORD = 8;
+
+/** Fewest digits of a phone or card number that are telling anywhere. */
+const FEWEST_TELLING_DIGITS = 9;
 
 /** A complete-looking email address: something@domain.tld. */
 const COMPLETE_EMAIL = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
@@ -33,25 +50,42 @@ const COMPLETE_EMAIL = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
 const FEWEST_PHONE_DIGITS = 7;
 
 /** The shortest value of a kind that is remembered at all. */
-export function shortestFor(kind: DetailKind): number {
-  return kind === "text" ? SHORTEST_TEXT : SHORTEST_DETAIL;
+function shortestFor(kind: DetailKind): number {
+  if (kind === "text") {
+    return SHORTEST_TEXT;
+  }
+  return kind === "password" ? SHORTEST_PASSWORD : SHORTEST_DETAIL;
 }
 
-/** Hashes of one normalised value, each lowercase hex. */
+/** Whether a value looks like a whole email address. */
+export function looksLikeEmail(value: string): boolean {
+  return COMPLETE_EMAIL.test(value.trim());
+}
+
+/** Whether finding this lowercased value anywhere in a request means the request carries it. */
+function isTelling(lowered: string, kind: DetailKind): boolean {
+  if (lowered.length >= SHORTEST_TELLING_TEXT) {
+    return true;
+  }
+  switch (kind) {
+    case "email":
+      return COMPLETE_EMAIL.test(lowered);
+    case "password":
+      return lowered.length >= SHORTEST_TELLING_PASSWORD && /[^a-z]/.test(lowered);
+    default:
+      return false;
+  }
+}
+
+/** Hashes of one normalised value, lowercase: hex, and SHA-256 in Base64 as Google's tag sends it. */
 function hashesOf(normalised: string): Disguise[] {
-  return [
-    { text: md5Hex(normalised), how: "hashed" },
-    { text: sha1Hex(normalised), how: "hashed" },
-    { text: sha256Hex(normalised), how: "hashed" },
-  ];
+  const sha256 = sha256Hex(normalised);
+  const texts = [md5Hex(normalised), sha1Hex(normalised), sha256, ...hexToBase64(sha256)];
+  return texts.map((text) => ({ text: text.toLowerCase(), how: "hashed", isWholeValue: false }));
 }
 
 /** The normalised forms of a phone number ad platforms hash: digits, and with a US country code. */
-function phoneForms(value: string): string[] {
-  const digits = value.replace(/\D/g, "");
-  if (digits.length < FEWEST_PHONE_DIGITS) {
-    return [];
-  }
+function phoneForms(digits: string): string[] {
   const forms = [digits, `+${digits}`];
   if (digits.length === 10) {
     forms.push(`1${digits}`, `+1${digits}`);
@@ -59,79 +93,86 @@ function phoneForms(value: string): string[] {
   return forms;
 }
 
+/** Google's normalising of a Gmail address, when it differs: no dots before the @. */
+function gmailWithoutDots(email: string): string | null {
+  const match = /^([^@]+)@(gmail\.com|googlemail\.com)$/.exec(email);
+  const [, local = "", domain = ""] = match ?? [];
+  return local.includes(".") ? `${local.replace(/\./g, "")}@${domain}` : null;
+}
+
+/** Forms with each text kept once. */
+function withoutRepeats(forms: readonly Disguise[]): Disguise[] {
+  return [...new Map(forms.toReversed().map((form) => [form.text, form])).values()].toReversed();
+}
+
 /**
- * Every disguise of a value of a kind: as typed and lowercased, Base64 of both, and, for an email
- * address, phone number or name that looks complete, its MD5, SHA-1 and SHA-256. Duplicates are
- * dropped. Matching is done on lowercased, decoded requests, so URL-encoding needs no entry here.
+ * Every disguise of a value of a kind: as typed and lowercased, in Base64 (alone or inside a longer
+ * Base64 body), and, for an email address, phone number or name that looks complete, hashed.
+ * Matching is done on lowercased, decoded requests, so URL-encoding needs no entry here.
  */
 export function disguisesOf(value: string, kind: DetailKind): Disguise[] {
-  const typed = value.trim();
+  const typed = value.trim().slice(0, LONGEST_SEARCHED).trim();
   if (typed.length < shortestFor(kind)) {
     return [];
   }
   const lowered = typed.toLowerCase();
-  const disguises: Disguise[] = [{ text: lowered, how: "as typed" }];
-  if (typed.length >= SHORTEST_FOR_BASE64) {
-    for (const source of new Set([typed, lowered])) {
-      const base64 = base64Unpadded(source);
-      disguises.push({ text: base64.toLowerCase(), how: "encoded" });
-      disguises.push({
-        text: base64.replace(/\+/g, "-").replace(/\//g, "_").toLowerCase(),
-        how: "encoded",
-      });
+  const telling = isTelling(lowered, kind);
+  const disguises: Disguise[] = [{ text: lowered, how: "as typed", isWholeValue: !telling }];
+  for (const source of new Set([typed, lowered])) {
+    const texts = telling ? base64Forms(source) : [base64Unpadded(source)];
+    for (const text of texts) {
+      disguises.push({ text: text.toLowerCase(), how: "encoded", isWholeValue: !telling });
     }
   }
-  if (kind === "email" && COMPLETE_EMAIL.test(lowered)) {
-    disguises.push(...hashesOf(lowered));
-  } else if (kind === "phone") {
-    const digits = value.replace(/\D/g, "");
-    if (digits.length >= FEWEST_PHONE_DIGITS) {
-      disguises.push({ text: digits, how: "as typed" });
+  const digits = typed.replace(/\D/g, "");
+  if (digits.length >= FEWEST_PHONE_DIGITS && /^[\d\s().+-]+$/.test(typed)) {
+    const isWholeValue = digits.length < FEWEST_TELLING_DIGITS;
+    disguises.push({ text: digits, how: "as typed", isWholeValue });
+    if (kind === "phone") {
+      disguises.push(...phoneForms(digits).flatMap(hashesOf));
     }
-    for (const form of phoneForms(value)) {
-      disguises.push(...hashesOf(form));
-    }
+  }
+  // A cut value would hash to something no tracker sends.
+  const whole = value.trim().toLowerCase();
+  if (kind === "email" && COMPLETE_EMAIL.test(whole)) {
+    const dotless = gmailWithoutDots(whole);
+    disguises.push(...hashesOf(whole), ...(dotless === null ? [] : hashesOf(dotless)));
   } else if (kind === "name") {
-    disguises.push({ text: sha256Hex(lowered), how: "hashed" });
+    disguises.push(...hashesOf(whole));
   }
-  const seen = new Set<string>();
-  return disguises.filter((disguise) => {
-    if (seen.has(disguise.text)) {
-      return false;
-    }
-    seen.add(disguise.text);
-    return true;
-  });
+  return withoutRepeats(disguises);
 }
 
 /** Characters a Chrome network rule's address pattern treats as wildcards or anchors. */
 const RULE_PATTERN_SPECIAL = /[*^|]/;
 
 /**
- * The forms of a value as they appear in a request's address, for Chrome's network rules: each
- * disguise, plus the URL-encoded form of the value with `%20` and `+` for spaces. Forms with a
- * character the rule syntax can't hold, or outside ASCII, are left to the page guard.
+ * The patterns Chrome's network rules look for in a request's address: each disguise, plus the
+ * URL-encoded form of the value with `%20` and `+` for spaces. A form that counts only as a whole
+ * value is written `=form^`, a whole parameter. Forms the rule syntax can't hold are left to the
+ * page guard, as are ones that another pattern already covers.
  */
-export function addressFormsOf(value: string, kind: DetailKind): Disguise[] {
-  const disguises = disguisesOf(value, kind);
-  if (disguises.length === 0) {
+export function addressPatternsOf(
+  value: string,
+  kind: DetailKind,
+): { readonly pattern: string; readonly how: DisguiseHow }[] {
+  const [plain, ...others] = disguisesOf(value, kind);
+  if (plain === undefined) {
     return [];
   }
-  const typed = value.trim();
-  const encoded = encodeURIComponent(typed).toLowerCase();
-  const forms: Disguise[] = [...disguises];
-  forms.push(
-    { text: encoded, how: "encoded" },
-    { text: encoded.replace(/%20/g, "+"), how: "encoded" },
-  );
-  const seen = new Set<string>();
-  return forms.filter((form) => {
-    const usable =
-      form.text.length >= shortestFor(kind) &&
-      !RULE_PATTERN_SPECIAL.test(form.text) &&
-      /^[\x21-\x7e]+$/.test(form.text) &&
-      !seen.has(form.text);
-    seen.add(form.text);
-    return usable;
-  });
+  const encoded = encodeURIComponent(value.trim().slice(0, LONGEST_SEARCHED).trim()).toLowerCase();
+  const forms = withoutRepeats([
+    plain,
+    { ...plain, text: encoded },
+    { ...plain, text: encoded.replace(/%20/g, "+") },
+    ...others,
+  ]).filter((form) => !RULE_PATTERN_SPECIAL.test(form.text) && /^[\x21-\x7e]+$/.test(form.text));
+  return forms
+    .filter(
+      (form) =>
+        !forms.some(
+          (other) => other !== form && !other.isWholeValue && form.text.includes(other.text),
+        ),
+    )
+    .map((form) => ({ pattern: form.isWholeValue ? `=${form.text}^` : form.text, how: form.how }));
 }

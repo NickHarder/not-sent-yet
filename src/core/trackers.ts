@@ -69,7 +69,12 @@ export const TRACKERS: readonly Tracker[] = [
   {
     company: "TikTok",
     kind: "advertising",
-    domains: ["analytics.tiktok.com", "business-api.tiktok.com", "analytics-sg.tiktok.com"],
+    domains: [
+      "analytics.tiktok.com",
+      "business-api.tiktok.com",
+      "analytics-sg.tiktok.com",
+      "tiktokw.us",
+    ],
   },
   { company: "LinkedIn", kind: "advertising", domains: ["px.ads.linkedin.com", "snap.licdn.com"] },
   {
@@ -90,7 +95,11 @@ export const TRACKERS: readonly Tracker[] = [
   { company: "Outbrain", kind: "advertising", domains: ["outbrain.com", "outbrainimg.com"] },
   { company: "Criteo", kind: "advertising", domains: ["criteo.com", "criteo.net"] },
   { company: "AdRoll", kind: "advertising", domains: ["adroll.com"] },
-  { company: "Yandex", kind: "advertising", domains: ["yandex.ru", "yandex.com", "yandex.net"] },
+  {
+    company: "Yandex",
+    kind: "advertising",
+    domains: ["an.yandex.ru", "yandexadexchange.net", "adfox.ru"],
+  },
   { company: "The Trade Desk", kind: "advertising", domains: ["adsrvr.org"] },
   { company: "Xandr", kind: "advertising", domains: ["adnxs.com"] },
   { company: "PubMatic", kind: "advertising", domains: ["pubmatic.com"] },
@@ -125,14 +134,11 @@ export const TRACKERS: readonly Tracker[] = [
     company: "HubSpot",
     kind: "marketing",
     domains: [
-      "hubspot.com",
+      "track.hubspot.com",
       "hs-analytics.net",
       "hs-scripts.com",
-      "hsforms.com",
-      "hsforms.net",
       "hscollectedforms.net",
       "hs-banner.com",
-      "usemessages.com",
     ],
   },
   { company: "Klaviyo", kind: "marketing", domains: ["klaviyo.com"] },
@@ -143,6 +149,11 @@ export const TRACKERS: readonly Tracker[] = [
   { company: "Braze", kind: "marketing", domains: ["braze.com", "braze.eu"] },
   { company: "Customer.io", kind: "marketing", domains: ["customer.io"] },
   { company: "Iterable", kind: "marketing", domains: ["iterable.com"] },
+  { company: "Sailthru", kind: "marketing", domains: ["sailthru.com", "sail-horizon.com"] },
+  { company: "ActiveCampaign", kind: "marketing", domains: ["trackcmp.net"] },
+  { company: "Bloomreach", kind: "marketing", domains: ["exponea.com"] },
+  { company: "BlueConic", kind: "marketing", domains: ["blueconic.net"] },
+  { company: "Dynamic Yield", kind: "marketing", domains: ["dynamicyield.com"] },
   { company: "Mailchimp", kind: "marketing", domains: ["chimpstatic.com"] },
   { company: "Omnisend", kind: "marketing", domains: ["omnisnippet1.com", "omnisrc.com"] },
   {
@@ -158,6 +169,8 @@ export const TRACKERS: readonly Tracker[] = [
   { company: "AB Tasty", kind: "analytics", domains: ["abtasty.com"] },
   { company: "Comscore", kind: "analytics", domains: ["scorecardresearch.com"] },
   { company: "Nielsen", kind: "analytics", domains: ["imrworldwide.com"] },
+  { company: "Permutive", kind: "analytics", domains: ["permutive.com", "permutive.app"] },
+  { company: "Tealium", kind: "analytics", domains: ["tealiumiq.com"] },
   { company: "Snowplow", kind: "analytics", domains: ["snplow.net"] },
   // Affiliate networks.
   { company: "Awin", kind: "affiliate", domains: ["awin1.com", "zenaps.com", "dwin1.com"] },
@@ -202,7 +215,7 @@ export const TRACKERS: readonly Tracker[] = [
   {
     company: "Contentsquare",
     kind: "session recorder",
-    domains: ["contentsquare.net", "contentsquare.com"],
+    domains: ["contentsquare.net", "contentsquare.com", "clicktale.net"],
   },
   { company: "Quantum Metric", kind: "session recorder", domains: ["quantummetric.com"] },
   {
@@ -222,26 +235,37 @@ export const TRACKERS: readonly Tracker[] = [
   { company: "SessionCam", kind: "session recorder", domains: ["sessioncam.com"] },
 ];
 
-/** A tracker and the domain of it that a request went to. */
-export interface TrackerMatch {
-  readonly tracker: Tracker;
-  readonly domain: string;
-}
+/** Every listed domain's tracker. */
+const TRACKER_BY_DOMAIN = new Map(
+  TRACKERS.flatMap((tracker) => tracker.domains.map((domain) => [domain, tracker] as const)),
+);
 
-/** Every listed domain, longest first, so `mc.yandex.ru` wins over `yandex.ru`. */
-const DOMAINS_LONGEST_FIRST: readonly { domain: string; tracker: Tracker }[] = TRACKERS.flatMap(
-  (tracker) => tracker.domains.map((domain) => ({ domain, tracker })),
-).sort((first, second) => second.domain.length - first.domain.length);
-
-/** The tracker a host name belongs to, or null when it is not on the list. */
-export function trackerFor(hostName: string): TrackerMatch | null {
-  const host = hostName.toLowerCase().replace(/\.$/, "");
-  for (const entry of DOMAINS_LONGEST_FIRST) {
-    if (host === entry.domain || host.endsWith(`.${entry.domain}`)) {
-      return entry;
+/** The tracker a host name belongs to, or null: the most specific domain wins. */
+export function trackerFor(hostName: string): Tracker | null {
+  let domain = hostName.toLowerCase().replace(/\.$/, "");
+  while (domain !== "") {
+    const tracker = TRACKER_BY_DOMAIN.get(domain);
+    if (tracker !== undefined) {
+      return tracker;
     }
+    const dot = domain.indexOf(".");
+    domain = dot < 0 ? "" : domain.slice(dot + 1);
   }
   return null;
+}
+
+/**
+ * Paths where Google's ad tag sends to google.com itself, a host too useful (maps, sign-in,
+ * reCAPTCHA) to list whole.
+ */
+export const GOOGLE_AD_PATHS = ["/pagead/", "/ccm/"] as const;
+
+/** The tracker behind a request's address: by host, or by Google's own ad paths. */
+export function trackerAt(address: URL): Tracker | null {
+  const isGoogleAds =
+    /^(www\.)?google\.[a-z.]+$/.test(address.hostname) &&
+    GOOGLE_AD_PATHS.some((path) => address.pathname.startsWith(path));
+  return trackerFor(isGoogleAds ? "doubleclick.net" : address.hostname);
 }
 
 /** Every listed domain, for Chrome's network rules. */
