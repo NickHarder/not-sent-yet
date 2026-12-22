@@ -12,7 +12,7 @@
  * are Proxies of the originals, so they still read as native code.
  */
 import { holdFor, type Suspect, suspectAt, type TypedMemoryReader } from "../core/hold-rules.ts";
-import { TypedMemory } from "../core/typed-memory.ts";
+import { MOST_CHARACTERS_SEARCHED, TypedMemory } from "../core/typed-memory.ts";
 import { EVERY_FORM_KEY, watchFields } from "./field-watcher.ts";
 import { openGuardEnd } from "./guard-channel.ts";
 
@@ -40,6 +40,26 @@ function pageHostOf(): string {
   } catch {
     return "";
   }
+}
+
+/**
+ * Most bytes of a body that are read, so a large upload isn't slowed: as many as are searched, at
+ * up to three bytes a character.
+ */
+const MOST_BYTES_READ = 3 * MOST_CHARACTERS_SEARCHED;
+
+/** Read the start of a stream of bytes as text. */
+async function startOf(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+    length += chunk.byteLength;
+    if (length >= MOST_BYTES_READ) {
+      break;
+    }
+  }
+  return new Blob(chunks).text();
 }
 
 /** Whether bytes start as gzip does: trackers squeeze large bodies with it. */
@@ -74,7 +94,7 @@ function syncBodyText(body: unknown): string | null {
   }
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
     const bytes = bytesOf(body);
-    return isGzip(bytes) ? null : new TextDecoder().decode(bytes);
+    return isGzip(bytes) ? null : new TextDecoder().decode(bytes.subarray(0, MOST_BYTES_READ));
   }
   if (body instanceof Blob) {
     return null;
@@ -91,9 +111,9 @@ async function bodyText(body: unknown): Promise<string> {
   try {
     const blob = body instanceof Blob ? body : new Blob([bytesOf(body as ArrayBuffer)]);
     if (isGzip(new Uint8Array(await blob.slice(0, 2).arrayBuffer()))) {
-      return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).text();
+      return await startOf(blob.stream().pipeThrough(new DecompressionStream("gzip")));
     }
-    return await blob.text();
+    return await blob.slice(0, MOST_BYTES_READ).text();
   } catch {
     return "";
   }

@@ -4,19 +4,18 @@
  * the family's brand codes (the icon in the corner from the first frame, the subtract blade that
  * cuts the old thing in two, the shared end card with "An extension by Nick Harder"):
  *
- * - `promo-trailer.mp4`: 40 seconds, 1920x1080, with music (`tools/promo-music.ts`, in A major),
+ * - `promo-trailer.mp4`: 30 seconds, 1920x1080, with music (`tools/promo-music.ts`, in A major),
  *   for the listing's YouTube video: an email typed into a sign-up form while lines run from it
- *   to a data broker, an ad pixel, analytics and a session recorder ("They already have your
- *   email."); the page with Not Sent Yet's note; the subtract, which cuts those lines and marks
- *   each company "Held" ("Type freely. Send when you mean it."); the popup; where it works; the
- *   end card.
+ *   to four companies ("They already have your email."); the subtract, which cuts those lines, a
+ *   bar like the icon's that stops the next ones, and "Held" on each company ("Type freely. Send
+ *   when you mean it."); the page's note; the popup; the end card.
  * - `promo-video.mp4`: 15 seconds, 1280x720, with music, for X and LinkedIn: the sends, the
  *   subtract, the end card.
  * - `promo-short.mp4`: the same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok.
  *
- * The companies are the ones the made-up page's trackers stand for (`tests/demo-page.ts`), the
- * number is the Leaky Forms study's (USENIX Security 2022), and the page and popup are pictures of
- * the real, built extension (`tools/promo-shots.ts`). Run after `npm run build`:
+ * The number is the Leaky Forms study's (USENIX Security 2022), and the companies are four of those
+ * it saw receiving emails before Submit. The page and popup are pictures of the real, built
+ * extension (`tools/promo-shots.ts`). Run after `npm run build`:
  *
  *     node tools/make-promo-videos.ts [--stills <directory>]
  *
@@ -28,6 +27,7 @@ import { join } from "node:path";
 import { beatSeconds, type MusicPlan, promoMusicWav } from "./promo-music.ts";
 import { DEMO_EMAIL, takeShots } from "./promo-shots.ts";
 import {
+  cameraMovedIn,
   cornerIconHtml,
   cornerIconShown,
   endCardAnimations,
@@ -48,7 +48,7 @@ import {
   subtractStrokeHtml,
   uprightStageSize,
 } from "./promo-stage.ts";
-import { familyFontFaceCss } from "./store-frames.ts";
+import { familyColors, familyFontFaceCss } from "./store-frames.ts";
 
 /** The repository's root, one folder above this tool, and where the videos go. */
 const REPOSITORY_ROOT = join(import.meta.dirname, "..");
@@ -59,8 +59,7 @@ const STILLS_ARGUMENT_INDEX = process.argv.indexOf("--stills");
 const STILLS_FOLDER =
   STILLS_ARGUMENT_INDEX >= 0 ? process.argv[STILLS_ARGUMENT_INDEX + 1] : undefined;
 
-/** Not Sent Yet's ochre and butter (`src/icons/icon.svg`), and the family's muted text. */
-const MUTED_COLOR = "#666a76";
+/** Not Sent Yet's ochre and butter (`src/icons/icon.svg`). */
 const ACCENT_COLOR = "#7a4e0b";
 const BRIGHT_ACCENT_COLOR = "#f6d67a";
 
@@ -86,19 +85,16 @@ const BRAND: FamilyBrand = {
   detail: "Holds your typing from trackers until you submit.",
 };
 
-/** The companies the sends go to, as the demo page's trackers stand for them. */
+/** The companies the sends go to. */
 const COMPANIES = [
   { name: "LiveRamp", kind: "Data broker" },
-  { name: "Meta Pixel", kind: "Advertising" },
-  { name: "Google Analytics", kind: "Analytics" },
-  { name: "Hotjar", kind: "Session recorder" },
+  { name: "Meta", kind: "Advertising" },
+  { name: "TikTok", kind: "Advertising" },
+  { name: "Taboola", kind: "Advertising" },
 ] as const;
 
-/** Where people type before they send, as the sites scene's pills. */
-const PLACES = ["Newsletter sign-ups", "Checkouts", "Log-ins", "Contact forms", "Quote requests"];
-
 /** The scenes, in order; a cut plays some of them. */
-const SCENE_NAMES = ["leak", "hold", "swap", "control", "sites", "close"] as const;
+const SCENE_NAMES = ["leak", "swap", "note", "control", "close"] as const;
 type SceneName = (typeof SCENE_NAMES)[number];
 
 /** A cut of the video: when each scene starts and ends, its stage, its size and its file. */
@@ -114,21 +110,14 @@ interface Cut {
 /** The trailer: the plan's beat sheet. */
 const TRAILER_CUT: Cut = {
   fileName: "promo-trailer.mp4",
-  totalSeconds: 40,
+  totalSeconds: 30,
   upright: false,
   scale: 1.5,
-  sceneSeconds: {
-    leak: [0, 8],
-    hold: [8, 14],
-    swap: [14, 21],
-    control: [21, 27],
-    sites: [27, 33],
-    close: [33, 40],
-  },
+  sceneSeconds: { leak: [0, 5], swap: [5, 13], note: [13, 19], control: [19, 25], close: [25, 30] },
 };
 
 /** The 15-second cuts: the sends, the subtract, the end card. */
-const SHORT_SCENES = { leak: [0, 5.5], swap: [5.5, 10], close: [10, 15] } as const;
+const SHORT_SCENES = { leak: [0, 4], swap: [4, 10], close: [10, 15] } as const;
 const SHORT_CUT: Cut = {
   fileName: "promo-video.mp4",
   totalSeconds: 15,
@@ -145,7 +134,7 @@ const UPRIGHT_CUT: Cut = {
 };
 
 /** The swap scene's moments, in seconds from its start in the trailer. */
-const SWAP_MOMENTS = { subtract: 0.6, after: 1.2, sub: 3.2 } as const;
+const SWAP_MOMENTS = { subtract: 0.6, after: 1.2, sub: 3, tries: [4.2, 5.8] } as const;
 
 /** How long `flownIn` and `slammedIn` take to land, in seconds (`tools/promo-stage.ts`). */
 const FLY_IN_SECONDS = 0.5;
@@ -155,7 +144,7 @@ const SLAM_SECONDS = 0.15;
 function musicPlanOf(cut: Cut): MusicPlan {
   const swap = cut.sceneSeconds.swap ?? [0, 0];
   const close = cut.sceneSeconds.close ?? [cut.totalSeconds, cut.totalSeconds];
-  const trailerSwap = TRAILER_CUT.sceneSeconds.swap ?? [0, 7];
+  const trailerSwap = TRAILER_CUT.sceneSeconds.swap ?? [5, 13];
   const pace = (swap[1] - swap[0]) / (trailerSwap[1] - trailerSwap[0]);
   const subtractAt = swap[0] + SWAP_MOMENTS.subtract * pace;
   return {
@@ -188,12 +177,14 @@ interface Point {
   readonly y: number;
 }
 
+/** How wide the typed email is in the stage's font, in pixels. */
+const TYPED_WIDTH_PIXELS = 274;
+
 /** Where things sit on a stage, wide or upright. */
 interface Layout {
   readonly width: number;
   readonly height: number;
   readonly captionTop: number;
-  readonly captionSize: number;
   /** The sign-up card: its box. */
   readonly form: { left: number; top: number; width: number };
   /** Where the sends leave the email field. */
@@ -203,6 +194,8 @@ interface Layout {
   readonly chipSize: { width: number; height: number };
   /** Whether lines run down to the chips (upright) or across (wide). */
   readonly linesRunDown: boolean;
+  /** The bar that stops the sends, across the lines. */
+  readonly bar: { left: number; top: number; width: number; height: number };
   /** Where the line under everything goes. */
   readonly subTop: number;
 }
@@ -211,7 +204,6 @@ const WIDE_LAYOUT: Layout = {
   width: stageSize.width,
   height: stageSize.height,
   captionTop: 64,
-  captionSize: 56,
   form: { left: 110, top: 220, width: 470 },
   from: { x: 560, y: 360 },
   chips: [
@@ -222,24 +214,25 @@ const WIDE_LAYOUT: Layout = {
   ],
   chipSize: { width: 390, height: 76 },
   linesRunDown: false,
-  subTop: 618,
+  bar: { left: 663, top: 262, width: 14, height: 200 },
+  subTop: 600,
 };
 const UPRIGHT_LAYOUT: Layout = {
   width: uprightStageSize.width,
   height: uprightStageSize.height,
   captionTop: 170,
-  captionSize: 50,
   form: { left: 70, top: 380, width: 580 },
   from: { x: 95, y: 652 },
   chips: [
-    { x: 120, y: 700 },
-    { x: 120, y: 790 },
-    { x: 120, y: 880 },
-    { x: 120, y: 970 },
+    { x: 120, y: 750 },
+    { x: 120, y: 842 },
+    { x: 120, y: 934 },
+    { x: 120, y: 1026 },
   ],
   chipSize: { width: 480, height: 76 },
   linesRunDown: true,
-  subTop: 1100,
+  bar: { left: 70, top: 700, width: 580, height: 14 },
+  subTop: 1130,
 };
 
 /** The line from the email field to one chip, as an SVG path. */
@@ -253,6 +246,34 @@ function linePath(layout: Layout, chip: Point): string {
   return `M${from.x} ${from.y} C${from.x + 120} ${from.y}, ${end.x - 120} ${end.y}, ${end.x} ${end.y}`;
 }
 
+/** The first part of each line, from the email field to the bar. */
+function linePathsToBar(layout: Layout): string[] {
+  const { from, bar } = layout;
+  if (layout.linesRunDown) {
+    return [0.05, 0.35, 0.65, 0.95].map((share) => {
+      const x = bar.left + bar.width * share;
+      return `M${x} ${from.y} L${x} ${bar.top}`;
+    });
+  }
+  return layout.chips.map((chip) => {
+    // The first half of the line's curve, split at its middle.
+    const endY = chip.y + layout.chipSize.height / 2;
+    const middle = { x: (from.x + chip.x) / 2, y: (from.y + endY) / 2 };
+    const second = { x: (from.x + 120 + middle.x - 10) / 2, y: (3 * from.y + endY) / 4 };
+    return `M${from.x} ${from.y} C${from.x + 60} ${from.y}, ${second.x} ${second.y}, ${middle.x} ${middle.y}`;
+  });
+}
+
+/** The bar, and the sends that stop at it. */
+function stoppedSendsHtml(layout: Layout): string {
+  const { bar } = layout;
+  const lines = linePathsToBar(layout)
+    .map((path) => `<path class="try" d="${path}" pathLength="100" />`)
+    .join("");
+  return `<svg width="${layout.width}" height="${layout.height}" class="at lines" style="left:0;top:0">${lines}</svg>
+    <div class="at pop" id="swap-bar" style="left:${bar.left}px;top:${bar.top}px;width:${bar.width}px;height:${bar.height}px;border-radius:7px;background:${ACCENT_COLOR}"></div>`;
+}
+
 /** The sign-up card, with the email typed into it (revealed over time in the leak scene). */
 function formHtml(prefix: string, layout: Layout): string {
   const { form } = layout;
@@ -260,7 +281,7 @@ function formHtml(prefix: string, layout: Layout): string {
     <div class="form-title">10% off your first order</div>
     <div class="form-label">Email address</div>
     <div class="field"><span class="typed" id="${prefix}-typed">${DEMO_EMAIL}</span><span class="caret"></span></div>
-    <div class="form-button">Subscribe</div>
+    <div class="form-button">Submit</div>
   </div>`;
 }
 
@@ -275,7 +296,8 @@ function sendsHtml(prefix: string, layout: Layout): string {
   const chips = COMPANIES.map((company, chipIndex) => {
     const chip = layout.chips[chipIndex] ?? { x: 0, y: 0 };
     return `<div class="at chip ${prefix === "leak" ? "pop" : ""}" id="${prefix}-chip-${chipIndex}" style="left:${chip.x}px;top:${chip.y}px;width:${layout.chipSize.width}px;height:${layout.chipSize.height}px">
-      <div class="chip-name">${company.name}</div><div class="chip-kind">${company.kind}</div></div>`;
+      <div class="chip-name">${company.name}</div><div class="chip-kind">${company.kind}</div>
+      <div class="at tag got">Got it</div></div>`;
   }).join("");
   return `<div class="at" id="${prefix}-lines" style="left:0;top:0;width:${layout.width}px;height:${layout.height}px">
       <svg width="${layout.width}" height="${layout.height}" class="lines">${lines}</svg></div>
@@ -287,23 +309,18 @@ function heldTagsHtml(layout: Layout): string {
   const tags = layout.chips
     .map(
       (chip) =>
-        `<div class="at held" style="left:${chip.x + layout.chipSize.width - 96}px;top:${chip.y + layout.chipSize.height / 2 - 20}px">Held</div>`,
+        `<div class="at" style="left:${chip.x}px;top:${chip.y}px;width:${layout.chipSize.width}px;height:${layout.chipSize.height}px"><div class="at tag held">Held</div></div>`,
     )
     .join("");
   return `<div class="at" id="swap-held" style="left:0;top:0;width:${layout.width}px;height:${layout.height}px;opacity:0">${tags}</div>`;
 }
 
-/** The page with the note on the right of the wide stage, and the popup. */
-const PAGE_WIDTH_PIXELS = 720;
-const POPUP_SCALE = 1.15;
+/** The page with the note, under its caption, and the popup, on the right. */
+const PAGE_WIDTH_PIXELS = 980;
+const POPUP_SCALE = 1.45;
+/** The part of the popup shown, from its top: down to the switches. */
+const POPUP_SHOWN_PIXELS = 287 * POPUP_SCALE;
 const POPUP_WIDTH_PIXELS = cssWidthOf(shots.popup) * POPUP_SCALE;
-
-/** What the hold scene says beside the page. */
-const HOLD_LINES = [
-  "From data brokers, ad pixels and recorders.",
-  "Until you press Submit.",
-  "Close the tab, and it never left.",
-];
 
 /** The stage for a layout: every scene, the corner icon. */
 function stageHtmlOf(layout: Layout, upright: boolean): string {
@@ -327,22 +344,20 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
   ${familyFontFaceCss(REPOSITORY_ROOT)}
   ${familyStageCss(layout.width, layout.height)}
-  .caption { font-size: ${layout.captionSize}px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.08; padding: 0 40px; }
-  .sub { font-size: 27px; font-weight: 500; color: ${MUTED_COLOR}; line-height: 1.35; padding: 0 40px; }
-  .window { border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(40, 36, 28, .22); }
   .form { background: #fff; border-radius: 20px; padding: 26px 30px 30px; box-shadow: 0 24px 60px rgba(40, 36, 28, .18); font-family: system-ui, sans-serif; color: #222; }
   .form-title { font-size: 28px; font-weight: 700; margin-bottom: 18px; }
   .form-label { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
   .field { display: flex; align-items: center; height: 58px; padding: 0 16px; border: 2px solid #2e3a35; border-radius: 10px; font-size: 24px; }
-  .typed { white-space: nowrap; clip-path: inset(0 100% 0 0); }
+  .typed { white-space: nowrap; overflow: hidden; width: ${TYPED_WIDTH_PIXELS}px; font-family: "Family Inter", sans-serif; }
   .caret { width: 2px; height: 30px; margin-left: 2px; background: #222; }
   .form-button { margin-top: 20px; height: 56px; border-radius: 10px; background: #c0623a; color: #fff; font-size: 22px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
-  .lines path { fill: none; stroke: ${MUTED_COLOR}; stroke-width: 4; stroke-dasharray: 100 100; stroke-dashoffset: 100; stroke-linecap: round; }
+  .lines path { fill: none; stroke: ${familyColors.muted}; stroke-width: 4; stroke-dasharray: 100 100; stroke-dashoffset: 100; stroke-linecap: butt; }
   .chip { background: #fff; border-radius: 16px; padding: 12px 20px; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); }
   .chip-name { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; }
-  .chip-kind { font-size: 18px; font-weight: 500; color: ${MUTED_COLOR}; }
-  .held { padding: 6px 16px; border-radius: 999px; background: ${ACCENT_COLOR}; color: #fff; font-size: 22px; font-weight: 800; }
-  .place { display: inline-block; margin: 10px 12px; padding: 16px 28px; border-radius: 999px; background: #fff; font-size: 34px; font-weight: 700; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); }
+  .chip-kind { font-size: 18px; font-weight: 500; color: ${familyColors.muted}; }
+  .tag { right: 18px; top: 18px; width: 96px; height: 40px; border-radius: 999px; display: grid; place-content: center; font-size: 22px; font-weight: 800; }
+  .got { background: ${familyColors.hairline}; color: ${familyColors.ink}; }
+  .held { background: ${ACCENT_COLOR}; color: #fff; }
 </style></head><body>
   ${cornerIconHtml(BRAND)}
 
@@ -351,25 +366,14 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
     ${caption("leak-answer", "They already have your email.")}
     ${formHtml("leak", layout)}
     ${sendsHtml("leak", layout)}
-    <div class="at centered sub pop" id="leak-sub" style="top:${layout.subTop}px">2,950 of the top 100,000 sites do this.<br><span style="font-size:.7em">Leaky Forms study, USENIX Security 2022</span></div>
+    <div class="at centered sub pop" id="leak-sub" style="top:${layout.subTop}px">A study saw it on 2,950 of the top 100,000 sites.<br><span style="font-size:.8em">Leaky Forms, USENIX Security 2022</span></div>
   </div>
-
-  ${
-    upright
-      ? ""
-      : `<div class="scene" id="hold">
-    <div class="at" style="left:70px;top:170px;width:420px">
-      <div class="caption pop" id="hold-caption" style="padding:0">Not Sent Yet holds it.</div>
-      ${HOLD_LINES.map((line, lineIndex) => `<div class="sub pop" id="hold-line-${lineIndex}" style="padding:0;margin-top:${lineIndex === 0 ? 36 : 14}px">${line}</div>`).join("")}
-    </div>
-    <img class="at window pop" id="hold-page" src="${dataAddressOf(shots.pageWithNote, "image/png")}" style="left:${1280 - 60 - PAGE_WIDTH_PIXELS}px;top:70px;width:${PAGE_WIDTH_PIXELS}px" alt="">
-  </div>`
-  }
 
   <div class="scene" id="swap">
     ${formHtml("swap", layout)}
     ${sendsHtml("swap", layout)}
     ${heldTagsHtml(layout)}
+    ${stoppedSendsHtml(layout)}
     ${subtractStrokeHtml("swap-stroke", BRAND, strokeBox)}
     ${caption("swap-caption", "Type freely. Send when you mean it.")}
     <div class="at centered sub pop" id="swap-sub" style="top:${layout.subTop}px">Held until you press Submit. Then the site works as usual.</div>
@@ -378,20 +382,18 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
   ${
     upright
       ? ""
-      : `<div class="scene" id="control">
-    <div class="at" style="left:80px;top:170px;width:${1280 - 80 - POPUP_WIDTH_PIXELS - 110}px">
-      <div class="caption pop" id="control-caption" style="padding:0">See what it held, and from whom.</div>
-      <div class="sub pop" id="control-sub" style="padding:0;margin-top:28px">Pause any site in one click.</div>
-    </div>
-    <img class="at window pop" id="control-popup" src="${dataAddressOf(shots.popup, "image/png")}" style="left:${1280 - 80 - POPUP_WIDTH_PIXELS}px;top:60px;width:${POPUP_WIDTH_PIXELS}px" alt="">
+      : `<div class="scene" id="note">
+    ${caption("note-caption", "It says what it held.")}
+    <div class="at window pop" id="note-page" style="left:${(layout.width - PAGE_WIDTH_PIXELS) / 2}px;top:170px;width:${PAGE_WIDTH_PIXELS}px"><img id="note-picture" src="${dataAddressOf(shots.pageWithNote, "image/png")}" style="display:block;width:100%" alt=""></div>
   </div>
 
-  <div class="scene" id="sites">
-    ${caption("sites-caption", "Wherever you type before you send.")}
-    <div class="at centered" style="top:220px;padding:0 110px">
-      ${PLACES.map((name, placeIndex) => `<span class="place pop" id="place-${placeIndex}">${name}</span>`).join("")}
+  <div class="scene" id="control">
+    <div class="at" style="left:80px;top:200px;width:470px">
+      <div class="caption pop" id="control-caption" style="padding:0">See who wanted it.</div>
+      <div class="sub pop" id="control-sub" style="padding:0;margin-top:28px">Pause any site in one click.</div>
+      <div class="sub pop" id="control-sites" style="padding:0;margin-top:14px">Works on every site, beside your ad blocker.</div>
     </div>
-    <div class="at centered sub pop" id="sites-sub" style="top:520px">On every site, beside your ad blocker.</div>
+    <div class="at" id="control-camera" style="left:${1280 - 80 - POPUP_WIDTH_PIXELS}px;top:140px;width:${POPUP_WIDTH_PIXELS}px;height:${POPUP_SHOWN_PIXELS}px"><div class="window pop" id="control-popup" style="height:100%"><img src="${dataAddressOf(shots.popup, "image/png")}" style="display:block;width:100%" alt=""></div></div>
   </div>`
   }
 
@@ -401,7 +403,7 @@ function stageHtmlOf(layout: Layout, upright: boolean): string {
 </body></html>`;
 }
 
-/** The email being typed: revealed a letter at a time from one time to another. */
+/** The email being typed, its caret moving along: revealed a letter at a time from one time to another. */
 function typedAnimation(
   selector: string,
   startSeconds: number,
@@ -412,10 +414,10 @@ function typedAnimation(
     keyframes: [
       {
         at: startSeconds,
-        clipPath: "inset(0 100% 0 0)",
+        width: "0px",
         easing: `steps(${DEMO_EMAIL.length}, end)`,
       },
-      { at: endSeconds, clipPath: "inset(0 0% 0 0)" },
+      { at: endSeconds, width: `${TYPED_WIDTH_PIXELS}px` },
     ],
   };
 }
@@ -451,10 +453,10 @@ function animationsOf(cut: Cut): StageAnimation[] {
     const at = (trailerOffsetSeconds: number): number => startSeconds + trailerOffsetSeconds * pace;
     animations.push(sceneShown(`#${sceneName}`, startSeconds, endSeconds, cut.totalSeconds));
     if (sceneName === "leak") {
-      animations.push(typedAnimation("#leak-typed", at(0.4), at(3.4)));
+      animations.push(typedAnimation("#leak-typed", at(0.2), at(2)));
       // Each send at least six frames after the last, so they read as a sequence.
-      const sendGap = Math.max(8 / 30, 0.75 * pace);
-      const sendAt = (chipIndex: number): number => at(1.1) + chipIndex * sendGap;
+      const sendGap = Math.max(8 / 30, 0.36 * pace);
+      const sendAt = (chipIndex: number): number => at(0.9) + chipIndex * sendGap;
       COMPANIES.forEach((_company, chipIndex) => {
         animations.push(lineDrawn(`#leak-line-${chipIndex}`, sendAt(chipIndex) - 0.3 * pace));
         animations.push(
@@ -466,19 +468,8 @@ function animationsOf(cut: Cut): StageAnimation[] {
       animations.push(slammedIn("#leak-answer", answerAt));
       animations.push(poppedIn("#leak-sub", answerAt + 0.7 * pace));
     }
-    if (sceneName === "hold") {
-      animations.push(shownOnCut("#hold-caption", startSeconds));
-      animations.push(poppedIn("#hold-page", at(0.4), "translateY(60px) scale(.94)"));
-      HOLD_LINES.forEach((_line, lineIndex) => {
-        animations.push(poppedIn(`#hold-line-${lineIndex}`, at(1.6 + lineIndex * 0.9)));
-      });
-    }
     if (sceneName === "swap") {
       const subtractAt = at(SWAP_MOMENTS.subtract);
-      animations.push({
-        selector: "#swap-typed",
-        keyframes: [{ at: 0, clipPath: "inset(0 0% 0 0)" }],
-      });
       COMPANIES.forEach((_company, chipIndex) => {
         animations.push(lineShown(`#swap-line-${chipIndex}`));
       });
@@ -491,18 +482,37 @@ function animationsOf(cut: Cut): StageAnimation[] {
       const landsAt = at(SWAP_MOMENTS.after) + FLY_IN_SECONDS;
       animations.push(slammedIn("#swap-caption", landsAt - SLAM_SECONDS));
       animations.push(poppedIn("#swap-sub", at(SWAP_MOMENTS.sub)));
+      // The bar lands with the tags; the next sends run into it and stop.
+      animations.push(poppedIn("#swap-bar", at(SWAP_MOMENTS.after), "scale(.2)"));
+      animations.push({
+        selector: ".try",
+        keyframes: SWAP_MOMENTS.tries.flatMap((tryAt) => [
+          { at: at(tryAt), strokeDashoffset: 100, opacity: 1, easing: "ease-in" },
+          { at: at(tryAt + 0.5), strokeDashoffset: 0, opacity: 1, easing: "linear" },
+          { at: at(tryAt + 1.1), strokeDashoffset: 0, opacity: 1, easing: "linear" },
+          { at: at(tryAt + 1.4), strokeDashoffset: 0, opacity: 0, easing: "linear" },
+        ]),
+      });
+      animations.push({
+        selector: "#swap-bar",
+        keyframes: SWAP_MOMENTS.tries.flatMap((tryAt) => [
+          { at: at(tryAt + 0.5), filter: "brightness(1)" },
+          { at: at(tryAt + 0.6), filter: "brightness(1.6)" },
+          { at: at(tryAt + 0.9), filter: "brightness(1)" },
+        ]),
+      });
+    }
+    if (sceneName === "note") {
+      animations.push(shownOnCut("#note-caption", startSeconds));
+      animations.push(poppedIn("#note-page", at(0.4), "translateY(60px) scale(.94)"));
+      animations.push(cameraMovedIn("#note-picture", at(1.8), at(3.6), { x: 100, y: 100 }, 1.5));
     }
     if (sceneName === "control") {
       animations.push(shownOnCut("#control-caption", startSeconds));
       animations.push(poppedIn("#control-popup", at(0.4), "translateY(60px) scale(.94)"));
-      animations.push(poppedIn("#control-sub", at(1.8)));
-    }
-    if (sceneName === "sites") {
-      animations.push(shownOnCut("#sites-caption", startSeconds));
-      PLACES.forEach((_name, placeIndex) => {
-        animations.push(poppedIn(`#place-${placeIndex}`, at(0.6 + placeIndex * 0.35)));
-      });
-      animations.push(poppedIn("#sites-sub", at(2.8)));
+      animations.push(cameraMovedIn("#control-camera", at(1), at(2.2), { x: 100, y: 50 }, 1.3));
+      animations.push(poppedIn("#control-sub", at(2.6)));
+      animations.push(poppedIn("#control-sites", at(4.2)));
     }
     if (sceneName === "close") {
       animations.push(...endCardAnimations(startSeconds, BRAND.detail !== null));

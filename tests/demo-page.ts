@@ -2,8 +2,8 @@
  * The made-up sign-up page the end-to-end test and the store screenshots use: a newsletter form on
  * "shop.example" whose own script does what the Leaky Forms study saw real sites do. As you type,
  * it sends your email to a data broker with `fetch`; when you leave the field, a hashed copy to an
- * ad pixel by image address (written as HTML, so only Chrome's network rules can see it); a beacon to an analytics company,
- * your password to an unlisted collector, and a session recorder's upload. After Subscribe it
+ * ad pixel by image address (written as HTML, so only Chrome's network rules can see it); a beacon to a second ad network,
+ * your password to an unlisted collector, and a session recorder's upload. After Submit it
  * sends the email to the data broker again. No real company's page or code is used.
  */
 
@@ -14,7 +14,7 @@ export const DEMO_ADDRESS = "https://shop.example/newsletter";
 export const TRACKER_ADDRESSES = {
   dataBroker: "https://idsync.rlcdn.com/sync",
   adPixel: "https://www.facebook.com/tr",
-  analytics: "https://www.google-analytics.com/g/collect",
+  secondAds: "https://analytics.tiktok.com/api/v2/pixel",
   recorder: "https://in.hotjar.com/api/v2/client/sites/1/recordings",
   unlisted: "https://collector.unlisted-example.net/c",
   ownSite: "https://shop.example/api/check",
@@ -41,7 +41,7 @@ export function demoPage(): string {
     <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com">
     <label for="password">Create a password</label>
     <input id="password" name="password" type="password" autocomplete="new-password">
-    <button type="submit">Subscribe</button>
+    <button type="submit">Submit</button>
   </form>
   <div id="pixels" hidden></div>
 </main>
@@ -59,7 +59,7 @@ export function demoPage(): string {
     fetch(t.dataBroker, { method: "POST", body: JSON.stringify({ email }) })
       .then(() => window.sent.fetch.push("dataBroker"), () => window.sent.fetch.push("dataBroker:failed"));
     fetch(t.ownSite + "?email=" + encodeURIComponent(email)).then(() => window.sent.fetch.push("ownSite"), () => {});
-    window.sent.beacon.push(navigator.sendBeacon(t.analytics + "?ep.email=" + encodeURIComponent(email)));
+    window.sent.beacon.push(navigator.sendBeacon(t.secondAds + "?email=" + encodeURIComponent(email)));
     const recorder = new XMLHttpRequest();
     recorder.open("POST", t.recorder);
     recorder.send("compressed-recording-" + Math.random());

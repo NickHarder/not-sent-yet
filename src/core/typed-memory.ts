@@ -12,7 +12,7 @@ export const MOST_DISGUISES_PER_FIELD = 150;
 export const MOST_FIELDS = 100;
 
 /** Most characters of a request that are searched; the rest is ignored. */
-const MOST_CHARACTERS_SEARCHED = 256 * 1024;
+export const MOST_CHARACTERS_SEARCHED = 256 * 1024;
 
 /** A typed value found inside a request. */
 export interface FoundValue {

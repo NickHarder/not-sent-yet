@@ -21,7 +21,7 @@ const NOTE_STYLE = `
   transition: opacity 400ms ease, transform 400ms ease;
 }
 .note.leaving { opacity: 0; transform: translateY(8px); }
-.words { margin: 0; }
+.words { margin: 0; text-wrap: balance; }
 button {
   flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;
   font: 600 18px/1 system-ui, sans-serif; color: #1f2430; background: transparent; cursor: pointer;

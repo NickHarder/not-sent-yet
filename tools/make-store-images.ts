@@ -2,8 +2,8 @@
  * Draw the Chrome Web Store images into `store/images/` from the real, built extension, in the
  * family's shared frames (`tools/store-frames.ts`) and in the brand guide's order: (1) the effect,
  * the made-up newsletter page with the note after typing; (2) before and after, which of the
- * page's sends reached each tracker before Subscribe, with the extension off and on; (3) the
- * popup; (4) control, the settings page; (5) privacy, the closing line over the welcome page.
+ * page's sends reached each tracker before Submit, with the extension off and on; (3) the
+ * popup; (4) control, the settings page; (5) privacy, the closing line over four short facts.
  * Then the 440x280 small promo tile and the 1400x560 marquee tile.
  *
  * Run after `npm run build`: `node tools/make-store-images.ts` (needs Playwright's Chromium).
@@ -16,6 +16,7 @@ import { chromium, type Page } from "playwright";
 import { type TrackerOutcome, takeShots } from "./promo-shots.ts";
 import {
   cardPicture,
+  croppedPicture,
   type FamilyMember,
   familyClosingLine,
   familyColors,
@@ -23,6 +24,7 @@ import {
   marqueeTilePage,
   marqueeTileSizeInPixels,
   pictureAreaHeightInPixels,
+  privacyFactsPicture,
   screenshotPage,
   screenshotSizeInPixels,
   smallTilePage,
@@ -45,12 +47,12 @@ function dataAddressOf(png: Buffer): string {
 
 /**
  * One side of the before-and-after: each tracker, what it was sent, and whether it got it before
- * Subscribe. Built from what reached the made-up trackers in the real run.
+ * Submit. Built from what reached the made-up trackers in the real run.
  */
 export function outcomeCardHtml(
   outcomes: readonly TrackerOutcome[],
   side: "without" | "with",
-  fontSize = 19,
+  fontSize = 24,
 ): string {
   const rows = outcomes
     .map((outcome) => {
@@ -58,13 +60,13 @@ export function outcomeCardHtml(
       const verdict = arrived
         ? `<span style="color:${familyColors.ink};font-weight:700">Got it</span>`
         : `<span style="color:${ACCENT_COLOR};font-weight:700">Held</span>`;
-      return `<div style="display:flex;justify-content:space-between;gap:18px;padding:12px 0;border-top:1px solid ${familyColors.hairline}">
+      return `<div style="display:flex;justify-content:space-between;gap:18px;padding:9px 0;border-top:1px solid ${familyColors.hairline}">
         <div><div style="font-weight:700">${outcome.company}</div><div style="color:${familyColors.muted};font-size:.84em">${outcome.detail}</div></div>
         <div style="align-self:center">${verdict}</div></div>`;
     })
     .join("");
-  return `<div class="card" style="padding:18px 24px 8px;font-size:${fontSize}px;width:470px">
-    <div style="font-weight:600;color:${familyColors.muted};padding-bottom:10px">Before you press Subscribe</div>${rows}</div>`;
+  return `<div class="card" style="padding:14px 24px 6px;font-size:${fontSize}px;width:500px">
+    <div style="font-weight:600;color:${familyColors.muted};padding-bottom:8px">Before you press Submit</div>${rows}</div>`;
 }
 
 /** The two sides together, under the family's labels. */
@@ -125,13 +127,13 @@ async function main(): Promise<void> {
       await screenshot(
         "Type freely. Send when you mean it.",
         "Trackers don’t get what you type until you press Submit.",
-        cardPicture(dataAddressOf(shots.pageWithNote), 1000, pictureAreaHeightInPixels.withSubline),
+        cardPicture(dataAddressOf(shots.pageWithNote), 1120, pictureAreaHeightInPixels.withSubline),
       ),
     );
     writeStoreImage(
       "screenshot-2-before-after.png",
       await screenshot(
-        "Stop the sends before Submit.",
+        "Stop the sends before you submit.",
         "The same sign-up form, typed into and not yet sent.",
         beforeAfterOutcomes(shots.outcomes, notSentYet.name),
       ),
@@ -140,8 +142,13 @@ async function main(): Promise<void> {
       "screenshot-3-popup.png",
       await screenshot(
         "See what it held, and from whom.",
-        "The number on the icon counts each send on the page.",
-        cardPicture(dataAddressOf(shots.popup), 340 * 1.6, pictureAreaHeightInPixels.withSubline),
+        "Pause any site in one click.",
+        croppedPicture(
+          dataAddressOf(shots.popup),
+          320,
+          { x: 0, y: 0, width: 320, height: 287 },
+          1.8,
+        ),
       ),
     );
     writeStoreImage(
@@ -149,15 +156,20 @@ async function main(): Promise<void> {
       await screenshot(
         "Hold your email on every page.",
         "Even when a site already knows it. Sign-in and checkout still get it.",
-        cardPicture(dataAddressOf(shots.settings), 900, pictureAreaHeightInPixels.withSubline),
+        cardPicture(dataAddressOf(shots.settings), 1120, pictureAreaHeightInPixels.withSubline),
       ),
     );
     writeStoreImage(
       "screenshot-5-privacy.png",
       await screenshot(
         familyClosingLine,
-        "What you type stays in the tab’s memory, never saved.",
-        cardPicture(dataAddressOf(shots.welcome), 1000, pictureAreaHeightInPixels.withSubline),
+        null,
+        privacyFactsPicture(notSentYet, [
+          "Your typing in forms is never saved.",
+          "No account.",
+          "No requests of its own.",
+          "Pause any site in one click.",
+        ]),
       ),
     );
     writeStoreImage(
@@ -169,7 +181,16 @@ async function main(): Promise<void> {
       await drawImage(
         page,
         marqueeTileSizeInPixels,
-        marqueeTilePage(fontFaceCss, notSentYet, cardPicture(dataAddressOf(shots.popup), 520, 440)),
+        marqueeTilePage(
+          fontFaceCss,
+          notSentYet,
+          croppedPicture(
+            dataAddressOf(shots.popup),
+            320,
+            { x: 0, y: 0, width: 320, height: 190 },
+            1.95,
+          ),
+        ),
       ),
     );
   } finally {
