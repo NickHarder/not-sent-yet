@@ -126,6 +126,12 @@
       #reload {
         margin-top: 10px;
       }
+      .hidden-fields {
+        margin-top: 10px;
+      }
+      .hidden-fields button {
+        flex: none;
+      }
       .noted {
         margin-top: 10px;
         padding-left: 8px;
@@ -164,6 +170,10 @@
         </div>
         <button type="button" id="reload" hidden>Reload this page</button>
         <ul id="held-list"></ul>
+        <div id="hidden-fields" class="row hidden-fields" hidden>
+          <p id="hidden-line"></p>
+          <button type="button" id="put-back">Put back</button>
+        </div>
         <p id="noted" class="noted" hidden></p>
       </section>
       <section id="site-section">

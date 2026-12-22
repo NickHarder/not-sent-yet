@@ -19,6 +19,8 @@ export interface Settings {
   readonly isStrict: boolean;
   /** Show the short note on a page the first time something is held there. */
   readonly showsPageNote: boolean;
+  /** Empty the fields autofill filled in that the person can't see. */
+  readonly emptiesHiddenFields: boolean;
   /** Sites (host names without `www.`) where nothing is held. */
   readonly pausedSites: readonly string[];
 }
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   isOn: true,
   isStrict: false,
   showsPageNote: true,
+  emptiesHiddenFields: true,
   pausedSites: [],
 };
 
@@ -47,6 +50,10 @@ export function settingsFrom(stored: unknown): Settings {
       typeof record.showsPageNote === "boolean"
         ? record.showsPageNote
         : DEFAULT_SETTINGS.showsPageNote,
+    emptiesHiddenFields:
+      typeof record.emptiesHiddenFields === "boolean"
+        ? record.emptiesHiddenFields
+        : DEFAULT_SETTINGS.emptiesHiddenFields,
     pausedSites: [...new Set(pausedSites)].sort(),
   };
 }

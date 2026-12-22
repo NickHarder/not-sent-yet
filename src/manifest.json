@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Not Sent Yet",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Keeps what you type in forms from trackers until you press Submit. Nothing leaves your browser.",
   "minimum_chrome_version": "126",
   "icons": {

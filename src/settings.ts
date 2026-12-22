@@ -1,5 +1,5 @@
 /**
- * The settings page: the main switch, stricter mode, the page note, your saved details, the
+ * The settings page: the main switch, stricter mode, the page note, hidden fields, your saved details, the
  * paused sites with a way to resume each, and the lifetime count with a way to forget it.
  */
 import {
@@ -35,6 +35,7 @@ function pageElement<ElementKind extends HTMLElement>(
 const onSwitch = pageElement("on-switch", HTMLButtonElement);
 const strictSwitch = pageElement("strict-switch", HTMLButtonElement);
 const noteSwitch = pageElement("note-switch", HTMLButtonElement);
+const hiddenSwitch = pageElement("hidden-switch", HTMLButtonElement);
 const noPaused = pageElement("no-paused", HTMLParagraphElement);
 const pausedList = pageElement("paused-list", HTMLUListElement);
 const totalLine = pageElement("total-words", HTMLParagraphElement);
@@ -60,6 +61,9 @@ async function draw(): Promise<void> {
   showSwitch(onSwitch, settings.isOn);
   showSwitch(strictSwitch, settings.isStrict);
   showSwitch(noteSwitch, settings.showsPageNote);
+  showSwitch(hiddenSwitch, settings.emptiesHiddenFields);
+  hiddenSwitch.onclick = () =>
+    void save({ ...settings, emptiesHiddenFields: !settings.emptiesHiddenFields });
   onSwitch.onclick = () => void save({ ...settings, isOn: !settings.isOn });
   strictSwitch.onclick = () => void save({ ...settings, isStrict: !settings.isStrict });
   noteSwitch.onclick = () => void save({ ...settings, showsPageNote: !settings.showsPageNote });

@@ -12,7 +12,7 @@
  * browser's own `value` getters and `closest` here in case a page replaces them later.
  */
 import { type DetailKind, looksLikeEmail } from "../core/disguises.ts";
-import { kindOfField, sendingReachOf } from "../core/form-rules.ts";
+import { type FieldDescription, kindOfField, sendingReachOf } from "../core/form-rules.ts";
 
 /** What the watcher reports. */
 export interface FieldWatcherListener {
@@ -38,6 +38,10 @@ export const EVERY_FORM_KEY = "*";
 const inputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.get;
 const textAreaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.get;
 const inputLabels = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "labels")?.get;
+const textAreaLabels = Object.getOwnPropertyDescriptor(
+  HTMLTextAreaElement.prototype,
+  "labels",
+)?.get;
 const elementClosest = Element.prototype.closest;
 const elementGetAttribute = Element.prototype.getAttribute;
 const nodeTextContent = Object.getOwnPropertyDescriptor(Node.prototype, "textContent")?.get;
@@ -51,8 +55,8 @@ const addListener = EventTarget.prototype.addEventListener;
 const eventComposedPath = Event.prototype.composedPath;
 const eventIsTrusted = Object.getOwnPropertyDescriptor(Event.prototype, "isTrusted")?.get;
 
-/** Whether an event came from the person, not a script. */
-function isTrusted(event: Event): boolean {
+/** Whether an event came from the person or the browser, not a script. */
+export function isTrusted(event: Event): boolean {
   return eventIsTrusted !== undefined ? eventIsTrusted.call(event) === true : event.isTrusted;
 }
 
@@ -91,18 +95,16 @@ const MOST_IN_A_NEW_EDITOR = 200;
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
 
 /** An input's label words: the labels that wrap it or point at it, and its aria-label. */
-function labelWordsOf(field: HTMLInputElement): string {
-  const labels = (inputLabels?.call(field) as NodeListOf<HTMLLabelElement> | null) ?? [];
+function labelWordsOf(field: HTMLInputElement | HTMLTextAreaElement): string {
+  const getter = field instanceof HTMLTextAreaElement ? textAreaLabels : inputLabels;
+  const labels = (getter?.call(field) as NodeListOf<HTMLLabelElement> | null) ?? [];
   return [attributeOf(field, "aria-label"), ...Array.from(labels, textOf)].join(" ");
 }
 
-/** The kind of detail a field holds by its looks, or null when it isn't watched. */
-function kindByLooks(field: Field): DetailKind | null {
-  if (!(field instanceof HTMLInputElement)) {
-    return "text";
-  }
-  return kindOfField({
-    tagName: "input",
+/** What the rules need to know about a field. */
+export function describeField(field: HTMLInputElement | HTMLTextAreaElement): FieldDescription {
+  return {
+    tagName: field instanceof HTMLTextAreaElement ? "textarea" : "input",
     type: attributeOf(field, "type") || "text",
     autocomplete: attributeOf(field, "autocomplete"),
     words: [
@@ -111,7 +113,15 @@ function kindByLooks(field: Field): DetailKind | null {
       attributeOf(field, "placeholder"),
       labelWordsOf(field),
     ].join(" "),
-  });
+  };
+}
+
+/** The kind of detail a field holds by its looks, or null when it isn't watched. */
+function kindByLooks(field: Field): DetailKind | null {
+  if (!(field instanceof HTMLInputElement)) {
+    return "text";
+  }
+  return kindOfField(describeField(field));
 }
 
 /** A text field's current value through the browser's own getter. */

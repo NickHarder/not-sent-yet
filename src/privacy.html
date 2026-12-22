@@ -18,7 +18,8 @@
       <p>
         On the pages you visit, what you type or fill in to text, email, phone, password and search
         fields, text boxes and text editors, and the requests the page makes, so it can tell when one carries what you
-        typed to a tracker before you submit. That can include passwords, card numbers and messages.
+        typed to a tracker before you submit. That can include passwords, card numbers and messages. When Chrome fills in a form, it also
+        checks whether you can see each field it filled, and empties the ones you can’t.
       </p>
 
       <h2>What Not Sent Yet keeps</h2>
@@ -26,10 +27,12 @@
         What you type is kept only in the tab’s memory, and inside Chrome’s network rules for that
         tab, which Chrome holds in memory. Both are cleared when you submit the form, leave the page,
         close the tab or restart Chrome. It is never written to storage.
+        What was in a hidden field that was emptied, which can include an address or card details, is
+        kept in the page’s memory only, so it can be put back, and is gone when you leave the page.
       </p>
       <p>
         In Chrome’s extension storage, in this browser only, it keeps your settings, the sites you
-        paused, the number of sends it has held, and, until the tab closes, a list of what it held
+        paused, the number of sends it has held, and, until the tab closes, a list of what it held or emptied
         on the current page: the kind of detail (such as “email address”), the company and the time,
         never the detail itself.
       </p>

@@ -26,20 +26,37 @@ button {
   flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;
   font: 600 18px/1 system-ui, sans-serif; color: #1f2430; background: transparent; cursor: pointer;
 }
+button.action {
+  width: auto; padding: 0 12px; border: 1px solid #7a4e0b; border-radius: 14px;
+  font: 600 13px/1 system-ui, sans-serif; color: #7a4e0b;
+}
 button:hover { background: #e4ded1; }
 button:focus-visible { outline: 3px solid #7a4e0b; outline-offset: 1px; }
 @media (prefers-color-scheme: dark) {
   .note { color: #f5f1e8; background: #141a28; border-color: #2a3142; border-left-color: #f6d67a; }
   button { color: #f5f1e8; }
+  button.action { color: #f6d67a; border-color: #f6d67a; }
   button:hover { background: #2a3142; }
   button:focus-visible { outline-color: #f6d67a; }
 }
 @media (prefers-reduced-motion: reduce) { .note { transition: none; } }
 `;
 
-/** Show the note with these words on a document; one note at a time. */
-export function showPageNote(document: Document, words: string): void {
+/** A button on the note. */
+export interface NoteAction {
+  readonly words: string;
+  onPress(): void;
+}
+
+/** Notes that wait for an answer, which one that only tells something doesn't push away. */
+const askingNotes = new WeakSet<Element>();
+
+/** Show the note with these words, and maybe a button, on a document; one note at a time. */
+export function showPageNote(document: Document, words: string, action?: NoteAction): void {
   const existing = document.querySelector("not-sent-yet-note");
+  if (existing !== null && askingNotes.has(existing) && action === undefined) {
+    return;
+  }
   existing?.remove();
   const host = document.createElement("not-sent-yet-note");
   const root = host.attachShadow({ mode: "closed" });
@@ -56,8 +73,22 @@ export function showPageNote(document: Document, words: string): void {
   close.setAttribute("aria-label", "Close this note");
   close.textContent = "×";
   note.append(text, close);
+  if (action !== undefined) {
+    askingNotes.add(host);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "action";
+    button.textContent = action.words;
+    button.addEventListener("click", () => {
+      action.onPress();
+      leave();
+    });
+    note.insertBefore(button, close);
+  }
   root.append(style, note);
 
+  // One with a button gives time to choose.
+  const stays = NOTE_STAYS_MILLISECONDS * (action === undefined ? 1 : 2);
   let timer = 0;
   const leave = (): void => {
     window.clearTimeout(timer);
@@ -79,7 +110,7 @@ export function showPageNote(document: Document, words: string): void {
   document.addEventListener("keydown", onKey, true);
   note.addEventListener("mouseenter", () => window.clearTimeout(timer));
   note.addEventListener("mouseleave", () => {
-    timer = window.setTimeout(leave, NOTE_STAYS_MILLISECONDS / 2);
+    timer = window.setTimeout(leave, stays / 2);
   });
   note.addEventListener("focusin", () => window.clearTimeout(timer));
   // In the top layer, so a sign-up form in a dialog doesn't cover it.
@@ -90,5 +121,5 @@ export function showPageNote(document: Document, words: string): void {
   window.setTimeout(() => {
     text.textContent = words;
   }, 50);
-  timer = window.setTimeout(leave, NOTE_STAYS_MILLISECONDS);
+  timer = window.setTimeout(leave, stays);
 }

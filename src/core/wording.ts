@@ -3,6 +3,7 @@
  * counts. Words follow the family's voice: plain, short, "your browser", no exclamation marks.
  */
 import type { DetailKind, DisguiseHow } from "./disguises.ts";
+import type { HiddenDetail } from "./hidden-fields.ts";
 
 /** What the popup lists for one held send. */
 export interface HeldEntry {
@@ -68,6 +69,28 @@ export function pageNoteWords(kind: DetailKind | "typing", company: string): str
   return `Not sent yet: your ${detailName(kind)} was kept from ${company}.`;
 }
 
+/** Join words into a list: "name, address and phone number". */
+function listed(words: readonly string[]): string {
+  return words.length < 2
+    ? (words[0] ?? "")
+    : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** The note on the page when fields the person can't see were emptied, or when one is needed. */
+export function hiddenNoteWords(details: readonly HiddenDetail[], isNeeded: boolean): string {
+  return isNeeded
+    ? `Not sent yet: this form needs a hidden field, your ${listed(details)}.`
+    : `Not sent yet: autofill put your ${listed(details)} in hidden fields. They were emptied.`;
+}
+
+/** The popup's line about them; empty when there are none. */
+export function hiddenLineWords(details: readonly HiddenDetail[]): string {
+  return details.length === 0 ? "" : `Hidden fields emptied: ${listed(details)}.`;
+}
+
+/** The button that fills them in again. */
+export const PUT_BACK_WORDS = "Put back";
+
 /** "1 send" or "3 sends". */
 function sends(count: number): string {
   return count === 1 ? "1 send" : `${count.toLocaleString("en-US")} sends`;
@@ -125,9 +148,7 @@ export function notedWords(kinds: readonly (DetailKind | "typing")[], count: num
   if (count === 0 || kinds.length === 0) {
     return "";
   }
-  const names = [...new Set(kinds)].map(detailName);
-  const what =
-    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const what = listed([...new Set(kinds)].map(detailName));
   const times = count === 1 ? "" : `, ${count.toLocaleString("en-US")} times`;
   return `Not held: your saved ${what} went to a site that isn’t a known tracker${times}. To hold it there too, turn on Hold from more than trackers.`;
 }
