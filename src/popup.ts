@@ -202,4 +202,13 @@ async function draw(): Promise<void> {
   };
 }
 
+// A page may still be sending as the popup opens: keep the list true.
+chrome.storage.session.onChanged.addListener((changes) => {
+  void currentTab().then((tab) => {
+    if (tab?.id !== undefined && tabStateKey(tab.id) in changes) {
+      void draw();
+    }
+  });
+});
+
 void draw();

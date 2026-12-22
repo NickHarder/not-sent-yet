@@ -178,7 +178,7 @@ export function screenshotPage(
   return `<!doctype html><html lang="en"><meta charset="utf-8"><style>
   ${baseStyle(fontFaceCss, screenshotSizeInPixels.width, screenshotSizeInPixels.height)}
   body{display:flex;flex-direction:column;align-items:center;padding:56px 80px 0}
-  h1{margin:0;font-size:44px;font-weight:600;letter-spacing:-0.6px;line-height:1.2;text-align:center}
+  h1{margin:0;font-size:44px;font-weight:600;letter-spacing:-0.6px;line-height:1.2;text-align:center;text-wrap:balance}
   .subline{margin:10px 0 0;font-size:26px;font-weight:500;color:${familyColors.muted};text-align:center}
   .stage{flex:1;width:100%;display:flex;align-items:center;justify-content:center;padding:0 0 32px}
   </style><h1>${headline}</h1>${sublineHtml}<div class="stage">${pictureHtml}</div></html>`;
@@ -192,7 +192,7 @@ export function screenshotPage(
  */
 function iconOnCream(member: FamilyMember, sizeInPixels: number): string {
   return `<div style="flex:none;width:${sizeInPixels}px;height:${sizeInPixels}px;border-radius:${sizeInPixels * 0.26}px;
-    background:${familyColors.cream};display:grid;place-items:center;box-shadow:0 10px 30px rgba(0,0,0,.25)">
+    background:${familyColors.cream};display:grid;place-content:center;box-shadow:0 10px 30px rgba(0,0,0,.25)">
     <img alt="" src="${member.iconDataUrl}" style="width:${sizeInPixels * 1.08}px;height:${sizeInPixels * 1.08}px"></div>`;
 }
 

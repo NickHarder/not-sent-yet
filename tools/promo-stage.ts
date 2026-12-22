@@ -410,7 +410,7 @@ export function endCardHtml(brand: FamilyBrand, upright = false): string {
     align-items:center;justify-content:center;text-align:center;padding:0 48px">
     <img class="end-pop" id="end-icon" alt="" src="${brand.iconAddress}" style="width:${size(140)};height:${size(140)}">
     <div class="end-pop" id="end-name" style="font-size:${size(84)};font-weight:800;letter-spacing:-0.03em;line-height:1.05;color:${INK}">${brand.name}</div>
-    <div class="end-pop" id="end-tagline" style="margin-top:${size(18)};font-size:${size(upright ? 44 : 40)};font-weight:700;letter-spacing:-0.01em;line-height:1.15;color:${INK}">${brand.tagline}</div>
+    <div class="end-pop" id="end-tagline" style="margin-top:${size(18)};font-size:${size(upright ? 44 : 40)};font-weight:700;letter-spacing:-0.01em;line-height:1.15;text-wrap:balance;color:${INK}">${brand.tagline}</div>
     <div class="end-pop" id="end-line" style="margin-top:${size(14)};font-size:${size(28)};font-weight:700;color:${brand.deepAccent}">${brand.closingLine ?? CLOSING_LINE}</div>
     ${detailHtml}
     <div class="end-pop" id="end-cta" style="margin-top:${size(30)}"><span style="display:inline-block;background:${brand.deepAccent};color:#fff;border-radius:999px;padding:${size(14)} ${size(34)};font-size:${size(28)};font-weight:700">${CALL_TO_ACTION}</span></div>
@@ -445,8 +445,8 @@ export function familyStageCss(width: number, height: number): string {
   .at { position: absolute; }
   .centered { left: 0; right: 0; text-align: center; }
   .pop, .end-pop { opacity: 0; }
-  .caption { font-size: ${width > height ? 60 : 56}px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.08; padding: 0 40px; }
-  .sub { font-size: 30px; font-weight: 500; color: ${MUTED}; line-height: 1.35; padding: 0 40px; }
+  .caption { font-size: ${width > height ? 60 : 56}px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.08; padding: 0 40px; text-wrap: balance; }
+  .sub { font-size: 30px; font-weight: 500; color: ${MUTED}; line-height: 1.35; padding: 0 40px; text-wrap: balance; }
   .window { border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(40, 36, 28, .22); }
   .place { display: inline-block; margin: 10px 12px; padding: 16px 28px; border-radius: 999px; background: #fff; font-size: 34px; font-weight: 700; box-shadow: 0 10px 30px rgba(40, 36, 28, .14); }`;
 }
