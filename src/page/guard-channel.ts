@@ -41,8 +41,19 @@ function receive(eventName: string, listener: (value: unknown) => void): void {
   });
 }
 
-/** Open the guard's end: `onSettings` gets the settings; the returned function sends a report. */
-export function openGuardEnd(onSettings: (settings: unknown) => void): (report: unknown) => void {
+/** How long the guard waits for an answer before it lets the page go on, in milliseconds. */
+const ANSWER_WITHIN_MILLISECONDS = 500;
+
+/** The guard's end of the line. */
+export interface GuardEnd {
+  /** Tell the content script of a hold. */
+  report(hold: unknown): void;
+  /** Ask the content script something; null when no answer came in time. */
+  ask(question: unknown): Promise<unknown>;
+}
+
+/** Open the guard's end: `onSettings` gets the settings. */
+export function openGuardEnd(onSettings: (settings: unknown) => void): GuardEnd {
   const name = Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) =>
     word.toString(36),
   ).join("-");
@@ -57,7 +68,24 @@ export function openGuardEnd(onSettings: (settings: unknown) => void): (report: 
     };
     addListener.call(document, ASK_EVENT, onAsk);
   }
-  return (report) => send(`${name}:held`, report);
+  const waiting = new Map<number, (answer: unknown) => void>();
+  let nextQuestion = 1;
+  receive(`${name}:answer`, (value) => {
+    const { id, answer } = value as { id: number; answer: unknown };
+    waiting.get(id)?.(answer);
+  });
+  return {
+    report: (hold) => send(`${name}:held`, hold),
+    ask: (question) => {
+      const id = nextQuestion;
+      nextQuestion += 1;
+      return new Promise<unknown>((resolve) => {
+        waiting.set(id, resolve);
+        setTimeout(() => resolve(null), ANSWER_WITHIN_MILLISECONDS);
+        send(`${name}:question`, { id, question });
+      }).finally(() => waiting.delete(id));
+    },
+  };
 }
 
 /** The content script's end of the line. */
@@ -68,8 +96,11 @@ export interface ContentEnd {
   sendSettings(settings: unknown): void;
 }
 
-/** Open the content script's end: `onReport` gets each of the guard's reports. */
-export function openContentEnd(onReport: (report: unknown) => void): ContentEnd {
+/** Open the content script's end: `onReport` gets the guard's reports, `onQuestion` answers it. */
+export function openContentEnd(
+  onReport: (report: unknown) => void,
+  onQuestion: (question: unknown) => Promise<unknown>,
+): ContentEnd {
   let name: string | null = null;
   const onOffer = (event: Event): void => {
     const { detail } = event as CustomEvent<unknown>;
@@ -80,6 +111,10 @@ export function openContentEnd(onReport: (report: unknown) => void): ContentEnd 
     event.preventDefault();
     removeListener.call(document, OFFER_EVENT, onOffer);
     receive(`${name}:held`, onReport);
+    receive(`${name}:question`, (value) => {
+      const { id, question } = value as { id: number; question: unknown };
+      void onQuestion(question).then((answer) => send(`${name}:answer`, { id, answer }));
+    });
   };
   addListener.call(document, OFFER_EVENT, onOffer);
   dispatch.call(document, new CustomEventKind(ASK_EVENT));

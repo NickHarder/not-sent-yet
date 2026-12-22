@@ -2,7 +2,7 @@
  * The service worker: registers the page guard in the page's own world (or not, when switched off
  * or paused on a site), turns typed values into Chrome network rules for their tab, removes them
  * when the form is sent or the page goes, keeps each tab's list of held sends for the popup, and
- * counts holds on the toolbar icon. A page where nothing is typed or held never wakes it.
+ * counts holds on the toolbar icon.
  *
  * Its per-tab state is kept in `chrome.storage.session` (memory only, never on disk), so it survives
  * the worker being stopped. That state holds rule ids and words, never a typed value; the values
@@ -15,6 +15,7 @@ import {
   recorderRules,
   savedDetailRules,
   valueRules,
+  workerRule,
 } from "./core/network-rules.ts";
 import { SAVED_DETAILS_KEY, type SavedDetails, savedDetailsFrom } from "./core/saved-details.ts";
 import {
@@ -28,10 +29,16 @@ import {
 import { excludePatternsFor } from "./core/sites.ts";
 import type { HeldEntry } from "./core/wording.ts";
 import {
+  type AskAnswer,
+  type AskMessage,
+  type CheckMessage,
   type ContentMessage,
   contentMessageFrom,
   type HeldMessage,
+  heldMessageFrom,
+  type PauseWorkersMessage,
   type ShowNoteMessage,
+  TYPING_BEGAN,
   type TypedMessage,
 } from "./messages.ts";
 
@@ -55,8 +62,10 @@ interface FieldRules {
 interface TabState {
   /** Rules of each field, by `<frameId>:<fieldKey>`. */
   fields: Record<string, FieldRules>;
-  /** The rules pausing session recorders, while any field has unsent typing. */
-  recorderRuleIds: readonly number[];
+  /** The rules pausing session recorders and workers, while any field has unsent typing. */
+  pauseRuleIds: readonly number[];
+  /** The hosts whose workers are paused. */
+  pausedWorkerHosts: readonly string[];
   /** Sends the page guard held on this page, one entry a detail and company, newest first. */
   held: HeldEntry[];
   /** Whether the page note was shown on this page. */
@@ -82,7 +91,8 @@ async function readTab(tabId: number): Promise<TabState> {
   return (
     (stored[key] as TabState | undefined) ?? {
       fields: {},
-      recorderRuleIds: [],
+      pauseRuleIds: [],
+      pausedWorkerHosts: [],
       held: [],
       hasShownNote: false,
     }
@@ -122,8 +132,9 @@ async function releaseFields(
     }
   }
   if (Object.keys(state.fields).length === 0) {
-    removed.push(...state.recorderRuleIds);
-    state.recorderRuleIds = [];
+    removed.push(...state.pauseRuleIds);
+    state.pauseRuleIds = [];
+    state.pausedWorkerHosts = [];
   }
   await updateRules([], removed);
 }
@@ -136,6 +147,7 @@ async function holdTyped(tabId: number, frameId: number, message: TypedMessage):
     chrome.storage.session.get(NEXT_SERIAL_KEY),
   ]);
   let serial = Number(stored[NEXT_SERIAL_KEY] ?? 0);
+  const wasTypedIn = Object.values(state.fields).some((field) => field.frameId === frameId);
   const fieldId = `${frameId}:${message.fieldKey}`;
   const removedIds = [...(state.fields[fieldId]?.ruleIds ?? [])];
   const added = valueRules(serial, tabId, message.value, message.kind, settings.isStrict);
@@ -147,14 +159,15 @@ async function holdTyped(tabId: number, frameId: number, message: TypedMessage):
     state.fields[fieldId] = { frameId, formKey: message.formKey, ruleIds };
   }
   const hasTyping = Object.keys(state.fields).length > 0;
-  if (hasTyping && state.recorderRuleIds.length === 0) {
+  if (hasTyping && state.pauseRuleIds.length === 0) {
     const pauses = recorderRules(serial, tabId);
     serial += pauses.length;
     added.push(...pauses);
-    state.recorderRuleIds = pauses.map((rule) => rule.id);
+    state.pauseRuleIds = pauses.map((rule) => rule.id);
   } else if (!hasTyping) {
-    removedIds.push(...state.recorderRuleIds);
-    state.recorderRuleIds = [];
+    removedIds.push(...state.pauseRuleIds);
+    state.pauseRuleIds = [];
+    state.pausedWorkerHosts = [];
   }
   if (added.length > 0 || removedIds.length > 0) {
     await updateRules(added, removedIds);
@@ -163,6 +176,50 @@ async function holdTyped(tabId: number, frameId: number, message: TypedMessage):
       [NEXT_SERIAL_KEY]: serial,
     });
   }
+  if (!wasTypedIn && state.fields[fieldId] !== undefined) {
+    await chrome.tabs.sendMessage(tabId, TYPING_BEGAN).catch(() => undefined);
+  }
+}
+
+/** Pause uploads to trackers from a host's workers in a tab, until its typing is sent. */
+async function pauseWorkers(tabId: number, { host }: PauseWorkersMessage): Promise<true> {
+  const state = await readTab(tabId);
+  if (Object.keys(state.fields).length === 0 || state.pausedWorkerHosts.includes(host)) {
+    return true;
+  }
+  const stored = await chrome.storage.session.get(NEXT_SERIAL_KEY);
+  const serial = Number(stored[NEXT_SERIAL_KEY] ?? 0);
+  const rule = workerRule(serial, tabId, host);
+  await updateRules([rule], []);
+  state.pauseRuleIds = [...state.pauseRuleIds, rule.id];
+  state.pausedWorkerHosts = [...state.pausedWorkerHosts, host];
+  await chrome.storage.session.set({
+    [tabStateKey(tabId)]: state,
+    [NEXT_SERIAL_KEY]: serial + 1,
+  });
+  return true;
+}
+
+/**
+ * Ask the frames where something is typed whether a text another frame is about to send carries it.
+ * The typing itself never leaves the frame it is in.
+ */
+async function askFrames(tabId: number, frameId: number, message: AskMessage): Promise<AskAnswer> {
+  const { fields } = await readTab(tabId);
+  const frameIds = new Set(Object.values(fields).map((field) => field.frameId));
+  frameIds.delete(frameId);
+  const check: CheckMessage = { type: "check", text: message.text };
+  for (const typedIn of frameIds) {
+    const found = await chrome.tabs
+      .sendMessage(tabId, check, { frameId: typedIn })
+      .catch(() => undefined);
+    const held = heldMessageFrom({ ...found, company: message.company, site: message.site });
+    if (held !== null) {
+      await recordHeld(tabId, held);
+      return { isTyping: true, isHeld: true };
+    }
+  }
+  return { isTyping: frameIds.size > 0, isHeld: false };
 }
 
 /** Forget a tab: its rules and its state. */
@@ -209,21 +266,25 @@ async function showIconState(isActive: boolean, tabId?: number): Promise<void> {
 }
 
 /** Handle one message from a content script. */
-async function handle(message: ContentMessage, tabId: number, frameId: number): Promise<void> {
+async function handle(
+  message: ContentMessage,
+  tabId: number,
+  frameId: number,
+): Promise<AskAnswer | true | null> {
   switch (message.type) {
     case "active":
       await showIconState(message.isActive, tabId);
       if (!message.isActive) {
         await forgetTab(tabId);
       }
-      return;
+      return null;
     case "typed":
       await holdTyped(tabId, frameId, message);
-      return;
+      return null;
     case "released": {
       const state = await readTab(tabId);
       if (Object.keys(state.fields).length === 0) {
-        return;
+        return null;
       }
       await releaseFields(
         state,
@@ -232,14 +293,18 @@ async function handle(message: ContentMessage, tabId: number, frameId: number): 
           (message.formKey === EVERY_FORM_KEY || fieldRules.formKey === message.formKey),
       );
       await writeTab(tabId, state);
-      return;
+      return null;
     }
     case "held":
       await recordHeld(tabId, message);
-      return;
+      return null;
     case "gone":
       await forgetTab(tabId);
-      return;
+      return null;
+    case "pause-workers":
+      return pauseWorkers(tabId, message);
+    case "ask":
+      return askFrames(tabId, frameId, message);
   }
 }
 
@@ -347,14 +412,20 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((raw, sender) => {
+chrome.runtime.onMessage.addListener((raw, sender, respond) => {
   const tabId = sender.tab?.id;
   const message = contentMessageFrom(raw);
   if (message === null || tabId === undefined || sender.id !== chrome.runtime.id) {
     return false;
   }
-  enqueue(() => handle(message, tabId, sender.frameId ?? 0));
-  return false;
+  const isAnswered = message.type === "ask" || message.type === "pause-workers";
+  enqueue(async () => {
+    const answer = await handle(message, tabId, sender.frameId ?? 0);
+    if (isAnswered) {
+      respond(answer);
+    }
+  });
+  return isAnswered;
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

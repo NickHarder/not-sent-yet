@@ -18,6 +18,8 @@ Security) found it on 2,950 of them, and passwords on 52. Not Sent Yet holds tho
 
 - Holds sends to known trackers that carry what you've typed, whether as typed, encoded or hashed.
 - Holds your password from every other site, listed or not.
+- Catches roundabout sends too: through a tracker's own frame, a background script, or Google's
+  and Meta's tags routed through the site's own address.
 - Pauses session recorders on the page while a form has typing you haven't sent.
 - Lets everything go the moment you press Submit, so the site works as usual. Close the tab
   instead, and it never left.
@@ -27,8 +29,10 @@ Security) found it on 2,950 of them, and passwords on 52. Not Sent Yet holds tho
 - Pause any site in one click. It takes effect at once, and your typing stays.
 - Hold from every other site, not only trackers, with the stricter setting.
 
-It holds typing it can recognise. A site that disguises it in its own way can get past, so use it
-beside your ad blocker. It has no server, makes no network requests of its own and keeps
+What it can't stop: a site can pass your typing on from its own server, where no extension can see
+it, or scramble it with its own encryption. Use it beside your ad blocker.
+
+It has no server, makes no network requests of its own and keeps
 what you type only in the browser's memory until the tab closes. Nothing leaves your browser.
 
 ## Category
@@ -44,14 +48,15 @@ submits the form.
 
 - **Host permission on all sites** and the **content script**: forms that leak are on any site, so
   Not Sent Yet watches typing in form fields on every page to know what to hold. It reads only the
-  fields a person types or fills in, and keeps those values in memory only.
+  fields and text editors a person types or fills in, and keeps those values in memory only.
 - **declarativeNetRequest**: adds rules for the current tab only, while a form has unsent typing,
   that block requests carrying what was typed to trackers, and that pause session recorders. The
   rules are removed when the form is submitted or the tab is closed. For email addresses and
   phone numbers the person saves, it adds rules for every tab that block requests carrying them to
   trackers, and note (without blocking) requests carrying them to other sites, to show in the popup.
 - **scripting**: registers the small script that runs in the page itself to stop sends whose
-  bodies carry what was typed (fetch, beacons, WebSockets, forms posted into hidden frames), which network rules can't see; and
+  bodies carry what was typed (fetch, beacons, WebSockets, forms posted into hidden frames), which network rules can't see, or that
+  hand it to a background script or another frame to send; and
   unregisters it on sites the person pauses.
 - **storage**: keeps the settings (on or off, paused sites, stricter mode, page note), the email
   addresses and phone numbers the person chooses to save, and the count of sends held, in local
@@ -72,7 +77,7 @@ Chrome asks for what an extension handles, even when it stays in the browser. Ti
   forms, and any email address or phone number the person saves in Settings.
 - **Authentication information**: passwords typed or filled in.
 - **Financial and payment information**: a card number typed into a watched text field.
-- **Personal communications**: messages typed into text boxes.
+- **Personal communications**: messages typed into text boxes and text editors.
 - **User activity**: typing in form fields, and pressing Submit.
 - **Website content**: the requests a page makes, read to find what was typed in them.
 

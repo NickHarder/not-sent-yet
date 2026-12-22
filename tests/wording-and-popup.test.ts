@@ -1,16 +1,31 @@
 /** The words the extension shows, and the popup worked out from a tab's state. */
 import { describe, expect, it } from "vitest";
 import { recorderRules } from "../src/core/network-rules.ts";
-import { entryDetailWords, pageNoteWords, tabWords, totalWords } from "../src/core/wording.ts";
+import {
+  BACKGROUND_SENDS,
+  entryDetailWords,
+  pageNoteWords,
+  tabWords,
+  totalWords,
+} from "../src/core/wording.ts";
 import { countOf, heldEntries, popupView } from "../src/popup-view.ts";
 
 const NOON = Date.UTC(2026, 11, 19, 12, 0);
 
 describe("wording", () => {
   it("names held details plainly", () => {
-    expect(entryDetailWords({ kind: "email", how: "hashed" })).toBe("Email address, hashed");
-    expect(entryDetailWords({ kind: "phone", how: "as typed" })).toBe("Phone number");
-    expect(entryDetailWords({ kind: "typing", how: "as typed" })).toBe("Typing, recorder paused");
+    expect(entryDetailWords({ kind: "email", how: "hashed", company: "Meta" })).toBe(
+      "Email address, hashed",
+    );
+    expect(entryDetailWords({ kind: "phone", how: "as typed", company: "Meta" })).toBe(
+      "Phone number",
+    );
+    expect(entryDetailWords({ kind: "typing", how: "as typed", company: "Hotjar" })).toBe(
+      "Typing, recorder paused",
+    );
+    expect(entryDetailWords({ kind: "typing", how: "as typed", company: BACKGROUND_SENDS })).toBe(
+      "Background sends, paused",
+    );
     expect(pageNoteWords("email", "LiveRamp")).toBe(
       "Not sent yet: your email address was kept from LiveRamp.",
     );

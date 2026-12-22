@@ -4,6 +4,7 @@
  * tab's content script to the service worker, which turns them into network rules.
  */
 import type { DetailKind, DisguiseHow } from "./core/disguises.ts";
+import { MOST_CHARACTERS_SEARCHED } from "./core/typed-memory.ts";
 
 /** Every kind of detail, for checking messages. */
 const DETAIL_KINDS = new Set<string>(["email", "phone", "password", "name", "text"]);
@@ -50,13 +51,45 @@ export interface GoneMessage {
   readonly type: "gone";
 }
 
+/** Typing was passed to a worker: pause uploads to trackers from this host before it goes on. */
+export interface PauseWorkersMessage {
+  readonly type: "pause-workers";
+  readonly host: string;
+}
+
+/** A frame asks whether what it is about to send a tracker was typed in another frame of the tab. */
+export interface AskMessage {
+  readonly type: "ask";
+  readonly text: string;
+  readonly company: string;
+  readonly site: string;
+}
+
+/** The answer to a frame that asked. */
+export interface AskAnswer {
+  /** Whether anything unsent is typed in the tab; if not, there is no need to ask again. */
+  readonly isTyping: boolean;
+  readonly isHeld: boolean;
+}
+
+/** The service worker passes a question on to a frame where something is typed. */
+export interface CheckMessage {
+  readonly type: "check";
+  readonly text: string;
+}
+
+/** The service worker tells a tab's frames that typing has begun in one of them. */
+export const TYPING_BEGAN = { type: "typing-began" } as const;
+
 /** Anything the content script sends. */
 export type ContentMessage =
   | ActiveMessage
   | TypedMessage
   | ReleasedMessage
   | HeldMessage
-  | GoneMessage;
+  | GoneMessage
+  | PauseWorkersMessage
+  | AskMessage;
 
 /** The service worker asks the top frame to show its note. */
 export interface ShowNoteMessage {
@@ -117,9 +150,32 @@ export function contentMessageFrom(raw: unknown): ContentMessage | null {
     }
     case "held":
       return heldMessageFrom(message);
+    case "pause-workers": {
+      const host = shortString(message.host, 255);
+      return host === null ? null : { type: "pause-workers", host };
+    }
+    case "ask": {
+      const text = shortString(message.text, MOST_CHARACTERS_SEARCHED);
+      const company = shortString(message.company, 80);
+      const site = shortString(message.site, 255);
+      return text === null || company === null || site === null
+        ? null
+        : { type: "ask", text, company, site };
+    }
     default:
       return null;
   }
+}
+
+/** The text to check for typing, or null when a message is not that question. */
+export function checkTextFrom(raw: unknown): string | null {
+  const message = raw as { type?: unknown; text?: unknown } | null;
+  return message?.type === "check" ? shortString(message.text, MOST_CHARACTERS_SEARCHED) : null;
+}
+
+/** Whether a message says that typing has begun in a frame of the tab. */
+export function isTypingBegan(raw: unknown): boolean {
+  return (raw as { type?: unknown } | null)?.type === TYPING_BEGAN.type;
 }
 
 /** Check a hold report, from the page guard or a content script; null when malformed. */
