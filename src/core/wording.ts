@@ -17,6 +17,9 @@ export interface HeldEntry {
   readonly count: number;
 }
 
+/** Whom sends from a page's workers are paused from, when typing was passed to one. */
+export const BACKGROUND_SENDS = "Trackers";
+
 /** Each kind of detail, named as a person would. */
 const DETAIL_NAMES: Record<DetailKind | "typing", string> = {
   email: "email address",
@@ -38,9 +41,11 @@ function capitalised(words: string): string {
 }
 
 /** A held send's first column in the popup: "Email address, hashed". */
-export function entryDetailWords(entry: Pick<HeldEntry, "kind" | "how">): string {
+export function entryDetailWords(entry: Pick<HeldEntry, "kind" | "how" | "company">): string {
   if (entry.kind === "typing") {
-    return "Typing, recorder paused";
+    return entry.company === BACKGROUND_SENDS
+      ? "Background sends, paused"
+      : "Typing, recorder paused";
   }
   const name = capitalised(detailName(entry.kind));
   return entry.how === "as typed" ? name : `${name}, ${entry.how}`;

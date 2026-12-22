@@ -3,8 +3,9 @@
  * trusted events send: a real click on a submit control, Enter in a field, a submit. (A page can ask
  * for a submit itself with `requestSubmit`; it could as well pass the typing on from its own server,
  * so the guard is against the page's trackers, not the page.) An email address, phone number or password also counts as typed
- * when a script filled it in, as password managers do. Fields in open shadow roots are found
- * through the event's composed path.
+ * when a script filled it in, as password managers do. Rich text editors count too, unless they
+ * already held a text. Fields in open shadow roots are found through the event's composed path, and
+ * those in closed ones through the root, which each world gets in its own way.
  *
  * Both the page guard (in the page's own world) and the content script (in the extension's) use
  * it, each with its own memory. The page guard runs before any site script, so it keeps the
@@ -23,6 +24,8 @@ export interface FieldWatcherListener {
   pressed?(formKey: string): void;
   /** A form was sent; `formKey` is `*` when the control sends every form in the frame. */
   submitted(formKey: string): void;
+  /** The closed shadow root of an element, or null when it has none. */
+  closedRootOf(element: Element): ShadowRoot | null;
 }
 
 /** The form key for fields that sit in no `<form>`. */
@@ -38,6 +41,12 @@ const inputLabels = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 
 const elementClosest = Element.prototype.closest;
 const elementGetAttribute = Element.prototype.getAttribute;
 const nodeTextContent = Object.getOwnPropertyDescriptor(Node.prototype, "textContent")?.get;
+const isEditable = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "isContentEditable")?.get;
+const rootActiveElement = Object.getOwnPropertyDescriptor(
+  ShadowRoot.prototype,
+  "activeElement",
+)?.get;
+const rootElementFromPoint = ShadowRoot.prototype.elementFromPoint;
 const addListener = EventTarget.prototype.addEventListener;
 const eventComposedPath = Event.prototype.composedPath;
 const eventIsTrusted = Object.getOwnPropertyDescriptor(Event.prototype, "isTrusted")?.get;
@@ -47,10 +56,14 @@ function isTrusted(event: Event): boolean {
   return eventIsTrusted !== undefined ? eventIsTrusted.call(event) === true : event.isTrusted;
 }
 
-/** The element an event really started on, inside open shadow roots too. */
-function originOf(event: Event): Element | null {
-  const first = eventComposedPath.call(event)[0];
-  return first instanceof Element ? first : null;
+/** The element inside a closed shadow root that an event started on: the one clicked, or in use. */
+function insideRoot(root: ShadowRoot, event: Event): Element | null {
+  const pointed =
+    event instanceof MouseEvent
+      ? rootElementFromPoint.call(root, event.clientX, event.clientY)
+      : null;
+  const isInside = pointed !== null && pointed.getRootNode() === root;
+  return isInside ? pointed : ((rootActiveElement?.call(root) as Element | null) ?? null);
 }
 
 /** An attribute's value, or an empty string. */
@@ -66,6 +79,17 @@ function textOf(element: Element): string {
   return String(nodeTextContent?.call(element) ?? "").slice(0, MOST_LABEL_CHARACTERS);
 }
 
+/** Whether an element is a rich text editor. */
+function isEditor(element: Element | null): element is HTMLElement {
+  return element instanceof HTMLElement && isEditable?.call(element) === true;
+}
+
+/** Most characters in an editor when it is first typed in; more is a text that was there before. */
+const MOST_IN_A_NEW_EDITOR = 200;
+
+/** Something the person types in. */
+type Field = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
+
 /** An input's label words: the labels that wrap it or point at it, and its aria-label. */
 function labelWordsOf(field: HTMLInputElement): string {
   const labels = (inputLabels?.call(field) as NodeListOf<HTMLLabelElement> | null) ?? [];
@@ -73,8 +97,8 @@ function labelWordsOf(field: HTMLInputElement): string {
 }
 
 /** The kind of detail a field holds by its looks, or null when it isn't watched. */
-function kindByLooks(field: HTMLInputElement | HTMLTextAreaElement): DetailKind | null {
-  if (field instanceof HTMLTextAreaElement) {
+function kindByLooks(field: Field): DetailKind | null {
+  if (!(field instanceof HTMLInputElement)) {
     return "text";
   }
   return kindOfField({
@@ -91,7 +115,13 @@ function kindByLooks(field: HTMLInputElement | HTMLTextAreaElement): DetailKind 
 }
 
 /** A text field's current value through the browser's own getter. */
-function fieldValueOf(field: HTMLInputElement | HTMLTextAreaElement): string {
+function fieldValueOf(field: Field): string {
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) {
+    // Editors keep an empty line open with characters that take no room.
+    return String(nodeTextContent?.call(field) ?? "")
+      .replace(/[\u200b\ufeff]/g, "")
+      .trim();
+  }
   const getter = field instanceof HTMLTextAreaElement ? textAreaValue : inputValue;
   return String(getter?.call(field) ?? "");
 }
@@ -110,7 +140,38 @@ export function watchFields(target: Window, listener: FieldWatcherListener): voi
   const keys = new WeakMap<object, string>();
   const lastValues = new WeakMap<Element, string>();
   const passwordFields = new WeakSet<Element>();
+  const olderEditors = new WeakSet<Element>();
   let nextKey = 1;
+
+  /** The element an event really started on, inside shadow roots too. */
+  const originOf = (event: Event): Element | null => {
+    const first = eventComposedPath.call(event)[0];
+    let origin = first instanceof Element ? first : null;
+    while (origin !== null) {
+      const root = listener.closedRootOf(origin);
+      const inside = root?.mode === "closed" ? insideRoot(root, event) : null;
+      if (inside === null) {
+        break;
+      }
+      origin = inside;
+    }
+    return origin;
+  };
+
+  /** The field an element is, or null: an editor that held a text before isn't one. */
+  const fieldAt = (element: Element | null): Field | null => {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      return element;
+    }
+    if (!isEditor(element) || olderEditors.has(element)) {
+      return null;
+    }
+    if (!lastValues.has(element) && fieldValueOf(element).length > MOST_IN_A_NEW_EDITOR) {
+      olderEditors.add(element);
+      return null;
+    }
+    return element;
+  };
 
   /** A key for an element, made on first sight. */
   const keyOf = (element: object): string => {
@@ -130,7 +191,7 @@ export function watchFields(target: Window, listener: FieldWatcherListener): voi
   };
 
   /** The kind a field holds; once a password, always one, so showing it doesn't change it. */
-  const kindOf = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  const kindOf = (field: Field, value: string) => {
     if (passwordFields.has(field)) {
       return "password";
     }
@@ -143,8 +204,8 @@ export function watchFields(target: Window, listener: FieldWatcherListener): voi
 
   /** Record a field's value after typing or a fill. */
   const onValueChanged = (event: Event): void => {
-    const field = originOf(event);
-    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) {
+    const field = fieldAt(originOf(event));
+    if (field === null) {
       return;
     }
     const value = fieldValueOf(field);
@@ -223,19 +284,19 @@ export function watchFields(target: Window, listener: FieldWatcherListener): voi
     if (!(event instanceof KeyboardEvent) || event.isComposing) {
       return;
     }
-    const isTextField = (element: Element | null): boolean =>
-      element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
-    if (!isTextField(originOf(event)) && (event.key === "Enter" || event.key === " ")) {
+    if (event.key !== "Enter" && event.key !== " ") {
+      return;
+    }
+    const origin = originOf(event);
+    const isField = origin instanceof HTMLInputElement || origin instanceof HTMLTextAreaElement;
+    if (!isField && !isEditor(origin)) {
       onClick(event);
       return;
     }
-    if (event.key !== "Enter") {
-      return;
-    }
-    const field = isTrusted(event) ? originOf(event) : null;
+    const field = event.key === "Enter" && isTrusted(event) ? fieldAt(origin) : null;
     if (field instanceof HTMLInputElement) {
       listener.submitted(formKeyOf(field));
-    } else if (field instanceof HTMLTextAreaElement && !event.shiftKey) {
+    } else if (field !== null && !event.shiftKey) {
       const hadTyping = fieldValueOf(field) !== "";
       setTimeout(() => {
         if (hadTyping && fieldValueOf(field) === "") {

@@ -3,7 +3,15 @@
  * address, Base64, or hashed the way ad platforms ask sites to hash email addresses and phone
  * numbers. Each disguise keeps how it was made, so the popup can say "Email address, hashed".
  */
-import { base64Forms, base64Unpadded, hexToBase64, md5Hex, sha1Hex, sha256Hex } from "./hashes.ts";
+import {
+  base64Forms,
+  base64Unpadded,
+  hexToBase64,
+  md5Hex,
+  sha1Hex,
+  sha256Hex,
+  utf8Bytes,
+} from "./hashes.ts";
 
 /** The kinds of detail Not Sent Yet tells apart; the popup names each in words. */
 export type DetailKind = "email" | "phone" | "password" | "name" | "text";
@@ -141,6 +149,30 @@ export function disguisesOf(value: string, kind: DetailKind): Disguise[] {
     disguises.push(...hashesOf(whole));
   }
   return withoutRepeats(disguises);
+}
+
+/** Fewest characters for the rarer disguises: fewer could turn up in a request by chance. */
+const SHORTEST_RARELY_DISGUISED = 8;
+
+/**
+ * Rarer disguises, looked for in what the page guard reads and not in network rules, to keep those
+ * few: written backwards, as hex, and as a list of character codes.
+ */
+export function rareDisguisesOf(value: string, kind: DetailKind): Disguise[] {
+  const typed = value.trim().slice(0, LONGEST_SEARCHED).trim();
+  const lowered = typed.toLowerCase();
+  if (typed.length < SHORTEST_RARELY_DISGUISED || !isTelling(lowered, kind)) {
+    return [];
+  }
+  const texts = [typed, lowered].flatMap((source) => {
+    const bytes = [...utf8Bytes(source)];
+    return [
+      [...lowered].reverse().join(""),
+      bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+      bytes.join(","),
+    ];
+  });
+  return [...new Set(texts)].map((text) => ({ text, how: "encoded", isWholeValue: false }));
 }
 
 /** Characters a Chrome network rule's address pattern treats as wildcards or anchors. */

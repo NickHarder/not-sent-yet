@@ -8,7 +8,7 @@
  */
 
 /** The bytes of a string in UTF-8. */
-function utf8Bytes(text: string): Uint8Array {
+export function utf8Bytes(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 

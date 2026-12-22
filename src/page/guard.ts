@@ -3,8 +3,11 @@
  * person types, and refuses requests that would carry it to a tracker before they submit. It
  * covers the ways a script sends data with a body (`fetch`, `XMLHttpRequest`, `sendBeacon`,
  * `fetchLater`, `WebSocket`, a form sent into a frame) and the address of a new image, script or
- * frame. Chrome's network rules, set by the
- * service worker, catch addresses the guard can't see.
+ * frame. Chrome's network rules, set by the service worker, catch addresses the guard can't see.
+ *
+ * Typing can also be handed on for something else to send. Before it goes to a worker, whose sends
+ * nothing can read, uploads to trackers are paused. And a frame that other windows talk to asks,
+ * before it sends a tracker anything, whether that was typed in another frame.
  *
  * Requests that couldn't be held, such as the page's own, pass through untouched. A held one fails
  * the way a blocked one does, so the page carries on. Each hold is reported to the content script
@@ -12,7 +15,10 @@
  * are Proxies of the originals, so they still read as native code.
  */
 import { holdFor, type Suspect, suspectAt, type TypedMemoryReader } from "../core/hold-rules.ts";
+import { siteOf } from "../core/sites.ts";
+import { relayedTrackerAt, type Tracker, trackerAt } from "../core/trackers.ts";
 import { MOST_CHARACTERS_SEARCHED, TypedMemory } from "../core/typed-memory.ts";
+import type { AskAnswer, AskMessage, PauseWorkersMessage } from "../messages.ts";
 import { EVERY_FORM_KEY, watchFields } from "./field-watcher.ts";
 import { openGuardEnd } from "./guard-channel.ts";
 
@@ -22,6 +28,8 @@ export interface GuardSettings {
   readonly isActive: boolean;
   /** Hold from every other site, not only known trackers. */
   readonly isStrict: boolean;
+  /** Whether something may be typed in another frame of the tab. */
+  readonly mayOthersType: boolean;
 }
 
 /** A blank frame asks the page that made it to share its memory with this event. */
@@ -119,14 +127,63 @@ async function bodyText(body: unknown): Promise<string> {
   }
 }
 
+/** Limits on how much of a message to a worker is read. */
+const MOST_MESSAGE_PARTS = 2000;
+const MOST_MESSAGE_CHARACTERS = 64 * 1024;
+
+/** The texts in a message to a worker: its strings, keys left out, and its bytes. */
+function textsIn(message: unknown): string[] {
+  const texts: string[] = [];
+  const seen = new Set<unknown>();
+  const parts = [message];
+  let length = 0;
+  for (let read = 0; read < parts.length && read < MOST_MESSAGE_PARTS; read += 1) {
+    const part = parts[read];
+    let text = "";
+    if (typeof part === "string") {
+      text = part;
+    } else if (part instanceof ArrayBuffer || ArrayBuffer.isView(part)) {
+      text = syncBodyText(part) ?? "";
+    } else if (typeof part === "object" && part !== null && !seen.has(part)) {
+      seen.add(part);
+      const isList = Array.isArray(part) || part instanceof Set;
+      const inside = part instanceof Map ? part.values() : isList ? part : Object.values(part);
+      for (const value of inside as Iterable<unknown>) {
+        if (parts.length >= MOST_MESSAGE_PARTS) {
+          break;
+        }
+        parts.push(value);
+      }
+    }
+    if (text !== "") {
+      texts.push(text.slice(0, MOST_MESSAGE_CHARACTERS - length));
+      length += text.length;
+      if (length >= MOST_MESSAGE_CHARACTERS) {
+        break;
+      }
+    }
+  }
+  return texts;
+}
+
+/** A request with a body to a tracker, from a frame that may have been handed another's typing. */
+interface Relay {
+  readonly tracker: Tracker;
+  readonly site: string;
+}
+
 /** Start the guard in this frame. */
 export function startGuard(): void {
   const memory = new TypedMemory();
   const pageHost = pageHostOf();
   const dispatch = EventTarget.prototype.dispatchEvent;
   const attribute = Element.prototype.getAttribute;
-  let settings: GuardSettings = { isActive: true, isStrict: false };
-  const report = openGuardEnd((sent) => {
+  let settings: GuardSettings = {
+    isActive: true,
+    isStrict: false,
+    mayOthersType: window !== window.top,
+  };
+  const { report, ask } = openGuardEnd((sent) => {
     settings = sent as GuardSettings;
   });
   const readers = [memory, ...sharedMemories()];
@@ -151,13 +208,71 @@ export function startGuard(): void {
   };
   shareMemory(typed);
 
+  /** The closed shadow roots made on this page: fields in them are watched too. */
+  const closedRoots = new WeakMap<Element, ShadowRoot>();
+  Element.prototype.attachShadow = new Proxy(Element.prototype.attachShadow, {
+    apply(original, element: Element, argumentList: unknown[]) {
+      const root = Reflect.apply(original, element, argumentList) as ShadowRoot;
+      if (root.mode === "closed") {
+        closedRoots.set(element, root);
+      }
+      return root;
+    },
+  });
+
+  /** Whether uploads from workers are paused for the typing as it is now. */
+  let areWorkersPaused = false;
+
   watchFields(window, {
     typed: (fieldKey, formKey, kind, value) => {
       memory.remember(fieldKey, formKey, kind, value);
-      guardSetAttribute();
+      areWorkersPaused = false;
+      guardAfterTyping();
     },
-    submitted: (formKey) => (formKey === EVERY_FORM_KEY ? memory.clear() : memory.release(formKey)),
+    submitted: (formKey) => {
+      areWorkersPaused = false;
+      if (formKey === EVERY_FORM_KEY) {
+        memory.clear();
+      } else {
+        memory.release(formKey);
+      }
+    },
+    closedRootOf: (element) => closedRoots.get(element) ?? null,
   });
+
+  /** Whether another window has sent this one a message, which could be what is typed there. */
+  let hasHeardOthers = false;
+  const onMessage = (event: MessageEvent): void => {
+    if (event.source !== null && event.source !== window) {
+      hasHeardOthers = true;
+      window.removeEventListener("message", onMessage, true);
+    }
+  };
+  window.addEventListener("message", onMessage, true);
+
+  /** A request to a tracker that may carry what is typed in another frame, or null. */
+  const relayTo = (address: string): Relay | null => {
+    if (!hasHeardOthers || !settings.isActive || !settings.mayOthersType) {
+      return null;
+    }
+    const url = URL.parse(address, location.href);
+    const tracker = url === null ? null : (trackerAt(url) ?? relayedTrackerAt(url));
+    return url === null || tracker === null ? null : { tracker, site: siteOf(url.hostname) };
+  };
+
+  /** Ask whether a body carries what is typed in another frame; the hold is reported there. */
+  const isRelayHeld = async (relay: Relay | null, body: string): Promise<boolean> => {
+    if (relay === null || body === "") {
+      return false;
+    }
+    const question: AskMessage = {
+      type: "ask",
+      text: body.slice(0, MOST_CHARACTERS_SEARCHED),
+      company: relay.tracker.company,
+      site: relay.site,
+    };
+    return ((await ask(question)) as AskAnswer | null)?.isHeld === true;
+  };
 
   /** A request to an address, if it could be held. */
   const suspect = (address: string): Suspect | null =>
@@ -176,8 +291,11 @@ export function startGuard(): void {
     apply(original, thisArgument, argumentList: unknown[]) {
       const [input, init] = argumentList as [unknown, RequestInit | undefined];
       const isRequest = input instanceof Request;
-      const request = typed.isHolding ? suspect(isRequest ? input.url : String(input)) : null;
-      if (request === null) {
+      const isWatching = typed.isHolding || hasHeardOthers;
+      const address = isWatching ? (isRequest ? input.url : String(input)) : "";
+      const request = isWatching ? suspect(address) : null;
+      const relay = isWatching ? relayTo(address) : null;
+      if (request === null && relay === null) {
         return Reflect.apply(original, thisArgument, argumentList);
       }
       return (async () => {
@@ -190,7 +308,7 @@ export function startGuard(): void {
             .text()
             .catch(() => "");
         }
-        if (isHeld(request, body)) {
+        if ((request !== null && isHeld(request, body)) || (await isRelayHeld(relay, body))) {
           throw new TypeError("Failed to fetch");
         }
         return Reflect.apply(original, thisArgument, argumentList) as Promise<Response>;
@@ -215,16 +333,27 @@ export function startGuard(): void {
     apply(original, xhr: XMLHttpRequest, argumentList: unknown[]) {
       const { address, isAsync } = opened.get(xhr) ?? { address: "", isAsync: true };
       const request = suspect(address);
-      if (request === null) {
+      // One that waits for its answer can't wait for ours.
+      const relay = isAsync ? relayTo(address) : null;
+      if (request === null && relay === null) {
         return Reflect.apply(original, xhr, argumentList);
       }
       /** Send, or fail with the browser's own error, thrown or as events, when held. */
-      const decide = (body: string): void => {
-        if (isHeld(request, body)) {
+      const finish = (isRefused: boolean): void => {
+        if (isRefused) {
           originalOpen.call(xhr, "GET", FAILING_ADDRESS, isAsync);
           Reflect.apply(original, xhr, []);
         } else {
           Reflect.apply(original, xhr, argumentList);
+        }
+      };
+      const decide = (body: string): void => {
+        if (request !== null && isHeld(request, body)) {
+          finish(true);
+        } else if (relay === null) {
+          finish(false);
+        } else {
+          void isRelayHeld(relay, body).then(finish);
         }
       };
       const text = syncBodyText(argumentList[0]);
@@ -240,16 +369,24 @@ export function startGuard(): void {
   if (typeof navigator.sendBeacon === "function") {
     Navigator.prototype.sendBeacon = new Proxy(navigator.sendBeacon, {
       apply(original, thisArgument, argumentList: unknown[]) {
-        const request = suspect(String(argumentList[0]));
-        if (request === null) {
+        const address = String(argumentList[0]);
+        const request = suspect(address);
+        // A page on its way out has no time to ask.
+        const relay = document.visibilityState === "hidden" ? null : relayTo(address);
+        if (request === null && relay === null) {
           return Reflect.apply(original, thisArgument, argumentList);
         }
         const text = syncBodyText(argumentList[1]);
-        if (text !== null) {
-          return isHeld(request, text) || Reflect.apply(original, thisArgument, argumentList);
+        if (text !== null && relay === null) {
+          return (
+            (request !== null && isHeld(request, text)) ||
+            Reflect.apply(original, thisArgument, argumentList)
+          );
         }
-        void bodyText(argumentList[1]).then((blobText) => {
-          if (!isHeld(request, blobText)) {
+        void bodyText(argumentList[1]).then(async (body) => {
+          const isRefused =
+            (request !== null && isHeld(request, body)) || (await isRelayHeld(relay, body));
+          if (!isRefused) {
             Reflect.apply(original, thisArgument, argumentList);
           }
         });
@@ -339,13 +476,71 @@ export function startGuard(): void {
     });
   }
 
-  let isSetAttributeGuarded = false;
-  /** Guard `setAttribute` too, from the first typing on: pages call it too often to do so before. */
-  const guardSetAttribute = (): void => {
-    if (isSetAttributeGuarded) {
+  /** Messages waiting for uploads to be paused, by the worker or port they go to, in order. */
+  const waitingPosts = new WeakMap<object, (() => void)[]>();
+
+  /** Pause uploads to trackers, whoever on this page sends them, until the typing is sent. */
+  const pauseWorkers = async (): Promise<void> => {
+    const question: PauseWorkersMessage = { type: "pause-workers", host: pageHost };
+    areWorkersPaused = (await ask(question)) === true;
+  };
+
+  /** Hold a message with typing in it back until uploads are paused, then pass it on as it was. */
+  const guardPostMessage = (prototype: Worker | ServiceWorker | MessagePort): void => {
+    prototype.postMessage = new Proxy(prototype.postMessage, {
+      apply(original, receiver: object, argumentList: unknown[]) {
+        const waiting = waitingPosts.get(receiver);
+        const [message, options] = argumentList as [
+          unknown,
+          StructuredSerializeOptions | unknown[],
+        ];
+        const isWorthReading =
+          typed.isHolding && !areWorkersPaused && message !== null && message !== undefined;
+        if (waiting === undefined && !(isWorthReading && typed.findIn(textsIn(message)) !== null)) {
+          return Reflect.apply(original, receiver, argumentList);
+        }
+        const transfer = (Array.isArray(options) ? options : (options?.transfer ?? [])) as
+          | Transferable[]
+          | [];
+        let copy: [unknown, Transferable[]];
+        try {
+          // Copied now: the page may change the message right after.
+          copy = structuredClone([message, [...transfer]], { transfer: [...transfer] });
+        } catch {
+          return Reflect.apply(original, receiver, argumentList);
+        }
+        const post = (): void => {
+          Reflect.apply(original, receiver, copy);
+        };
+        if (waiting !== undefined) {
+          waiting.push(post);
+          return undefined;
+        }
+        const posts = [post];
+        waitingPosts.set(receiver, posts);
+        void pauseWorkers().then(() => {
+          waitingPosts.delete(receiver);
+          for (const next of posts) {
+            next();
+          }
+        });
+        return undefined;
+      },
+    });
+  };
+
+  let isGuardingAfterTyping = false;
+  /** Guard what pages call too often to do so before the first typing. */
+  const guardAfterTyping = (): void => {
+    if (isGuardingAfterTyping) {
       return;
     }
-    isSetAttributeGuarded = true;
+    isGuardingAfterTyping = true;
+    guardPostMessage(Worker.prototype);
+    guardPostMessage(MessagePort.prototype);
+    if (typeof ServiceWorker === "function") {
+      guardPostMessage(ServiceWorker.prototype);
+    }
     Element.prototype.setAttribute = new Proxy(Element.prototype.setAttribute, {
       apply(original, element: Element, argumentList: unknown[]) {
         const isHeldSource =

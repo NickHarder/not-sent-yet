@@ -3,19 +3,26 @@
  * passes them to the page guard, watches the fields itself (its trusted-event checks can't be
  * fooled by the page) so the service worker can set network rules for what is typed and remove
  * them when the form is sent, and passes the guard's reports on. In the top frame it shows the
- * page note and answers the popup. A page where nothing is typed or held sends nothing.
+ * page note and answers the popup. A page where nothing is typed or held sends
+ * nothing, but for one question from a frame that other windows talk to and that sends to a tracker.
  */
 import { type DetailKind, LONGEST_SEARCHED } from "./core/disguises.ts";
 import { SETTINGS_KEY, type Settings, settingsFrom } from "./core/settings.ts";
 import { isInSite } from "./core/sites.ts";
+import { TypedMemory } from "./core/typed-memory.ts";
 import { pageNoteWords } from "./core/wording.ts";
 import {
+  type AskAnswer,
+  type AskMessage,
   type ContentMessage,
+  checkTextFrom,
   type HeldMessage,
   heldMessageFrom,
   isStatusRequest,
+  isTypingBegan,
   LONGEST_VALUE,
   type PageStatus,
+  type PauseWorkersMessage,
   showNoteMessageFrom,
   type TypedMessage,
 } from "./messages.ts";
@@ -62,6 +69,22 @@ interface FieldSending {
 /** The fields with unsent typing, by key. */
 const sendings = new Map<string, FieldSending>();
 
+/** Most values kept back until another frame asks about them. */
+const MOST_UNREAD = 60;
+
+/** What was typed here, for frames that ask. Working out disguises is slow, so only when asked. */
+const typedHere = new TypedMemory();
+let unread: TypedMessage[] = [];
+
+/** What a text that another frame is about to send carries of the typing in this one. */
+function findTypedHere(text: string) {
+  for (const { fieldKey, formKey, kind, value } of unread) {
+    typedHere.remember(fieldKey, formKey, kind, value);
+  }
+  unread = [];
+  return typedHere.findIn([text]);
+}
+
 /** Pass a field's value on now. */
 function sendField(sending: FieldSending): void {
   window.clearTimeout(sending.timer ?? undefined);
@@ -81,6 +104,7 @@ function fieldTyped(fieldKey: string, formKey: string, kind: DetailKind, value: 
     kind,
     value: value.trim().slice(0, longest),
   };
+  unread = [...unread.slice(1 - MOST_UNREAD), message];
   const sending = sendings.get(fieldKey);
   if (sending === undefined) {
     if (sendings.size >= MOST_FIELDS) {
@@ -103,6 +127,13 @@ function fieldTyped(fieldKey: string, formKey: string, kind: DetailKind, value: 
 
 /** Release a form's fields, or every field for `*`. */
 function releaseForm(formKey: string): void {
+  if (formKey === EVERY_FORM_KEY) {
+    typedHere.clear();
+    unread = [];
+  } else {
+    typedHere.release(formKey);
+    unread = unread.filter((message) => message.formKey !== formKey);
+  }
   let isHolding = false;
   for (const [fieldKey, sending] of sendings) {
     if (formKey === EVERY_FORM_KEY || sending.message.formKey === formKey) {
@@ -162,11 +193,44 @@ function isActiveWith(settings: Settings): boolean {
 }
 
 // Before anything else, while none of the page's scripts can have run.
-const guard = openContentEnd(reportHeld);
+const guard = openContentEnd(reportHeld, answerGuard);
 let startedAt = Date.now();
 // Until the settings are read, typing counts; a paused page drops it then.
 let isActive = true;
 let isStrict = false;
+
+/**
+ * Whether something may be typed in another frame of the tab. The top frame is told when that
+ * begins; a frame that came later has to ask.
+ */
+let mayOthersType = !isTopFrame;
+
+/** Tell the guard the settings. */
+function sendGuardSettings(): void {
+  const guardSettings: GuardSettings = { isActive, isStrict, mayOthersType };
+  guard.sendSettings(guardSettings);
+}
+
+/** Pass a question from the page guard to the service worker, after any typing it is about. */
+async function answerGuard(question: unknown): Promise<unknown> {
+  for (const sending of sendings.values()) {
+    if (sending.timer !== null) {
+      sendField(sending);
+    }
+  }
+  const message = question as AskMessage | PauseWorkersMessage;
+  try {
+    const answer: AskAnswer | true | null = await chrome.runtime.sendMessage(message);
+    if (message.type === "ask" && answer !== null && answer !== true && !answer.isTyping) {
+      mayOthersType = false;
+      sendGuardSettings();
+    }
+    return answer;
+  } catch {
+    // The extension was updated or removed under this page.
+    return null;
+  }
+}
 
 /** Take on the settings, at the start or when they change. */
 function applySettings(settings: Settings): void {
@@ -174,8 +238,7 @@ function applySettings(settings: Settings): void {
   const wasStrict = isStrict;
   isActive = isActiveWith(settings);
   isStrict = settings.isStrict;
-  const guardSettings: GuardSettings = { isActive, isStrict };
-  guard.sendSettings(guardSettings);
+  sendGuardSettings();
   if (!isActive) {
     releaseForm(EVERY_FORM_KEY);
   }
@@ -201,6 +264,8 @@ watchFields(window, {
   },
   pressed: releaseForm,
   submitted: releaseForm,
+  closedRootOf: (element) =>
+    element instanceof HTMLElement ? chrome.dom.openOrClosedShadowRoot(element) : null,
 });
 
 void chrome.storage.local.get(SETTINGS_KEY).then((stored) => {
@@ -225,6 +290,17 @@ window.addEventListener("pageshow", (event) => {
     startedAt = Date.now();
     sendings.forEach(sendField);
   }
+});
+
+chrome.runtime.onMessage.addListener((raw, _sender, respond) => {
+  const asked = checkTextFrom(raw);
+  if (asked !== null) {
+    respond(findTypedHere(asked));
+  } else if (isTypingBegan(raw) && !mayOthersType) {
+    mayOthersType = true;
+    sendGuardSettings();
+  }
+  return false;
 });
 
 if (isTopFrame) {

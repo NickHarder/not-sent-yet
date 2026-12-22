@@ -268,6 +268,29 @@ export function trackerAt(address: URL): Tracker | null {
   return trackerFor(isGoogleAds ? "doubleclick.net" : address.hostname);
 }
 
+/**
+ * Trackers served from the site's own address, told by the shape of what their scripts send:
+ * Google's tag through a site's own server, Meta's pixel address, Adobe Analytics and Snowplow.
+ */
+const RELAYED_TRACKERS: readonly { company: string; path: RegExp; query?: RegExp }[] = [
+  { company: "Google", path: /\/g\/collect$/, query: /[?&]tid=G-/ },
+  { company: "Google", path: /\/(pagead|ccm)\/(form-data|collect|conversion|1p-)/ },
+  { company: "Meta", path: /\/tr\/?$/, query: /[?&]id=\d+&.*\bev=|[?&]ev=.*&id=\d+/ },
+  { company: "Adobe", path: /\/b\/ss\/[^/]+\/\d/ },
+  { company: "Snowplow", path: /\/com\.snowplowanalytics\.snowplow\/tp\d$/ },
+];
+
+/** The tracker whose sends a request to any address, the site's own too, has the shape of. */
+export function relayedTrackerAt(address: URL): Tracker | null {
+  const relayed = RELAYED_TRACKERS.find(
+    ({ path, query }) =>
+      path.test(address.pathname) && (query === undefined || query.test(address.search)),
+  );
+  return relayed === undefined
+    ? null
+    : { company: relayed.company, kind: "analytics", domains: [address.hostname] };
+}
+
 /** Every listed domain, for Chrome's network rules. */
 export function allTrackerDomains(): string[] {
   return TRACKERS.flatMap((tracker) => [...tracker.domains]);

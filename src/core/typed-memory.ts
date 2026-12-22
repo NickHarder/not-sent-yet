@@ -3,7 +3,13 @@
  * field's value, grouped by form so pressing Submit releases one form and not the others. It lives
  * only in the page's memory and is gone when the page is.
  */
-import { type DetailKind, type Disguise, type DisguiseHow, disguisesOf } from "./disguises.ts";
+import {
+  type DetailKind,
+  type Disguise,
+  type DisguiseHow,
+  disguisesOf,
+  rareDisguisesOf,
+} from "./disguises.ts";
 
 /** Most disguises kept for one field; the oldest go first. */
 export const MOST_DISGUISES_PER_FIELD = 150;
@@ -46,6 +52,64 @@ export function decodedForMatching(text: string): string {
     }
   }
   return decoded.toLowerCase();
+}
+
+/** Most characters of Base64 that are unwrapped in one request. */
+const MOST_BASE64_UNWRAPPED = 64 * 1024;
+
+/** How many layers of Base64 are unwrapped. */
+const MOST_BASE64_LAYERS = 2;
+
+/** The texts packed as Base64 inside a text, and inside those, layer by layer. */
+function unwrappedBase64(text: string): string[] {
+  const unwrapped: string[] = [];
+  let layer = text;
+  for (let depth = 0; depth < MOST_BASE64_LAYERS; depth += 1) {
+    const packed = layer.slice(0, MOST_BASE64_UNWRAPPED).match(/[A-Za-z0-9+/_-]{16,}/g) ?? [];
+    layer = packed
+      .map((run) => {
+        try {
+          // A run may be cut by its padding: whole groups of four always decode.
+          const whole = run.length % 4 === 1 ? run.slice(0, -1) : run;
+          return atob(whole.replace(/-/g, "+").replace(/_/g, "/"));
+        } catch {
+          return "";
+        }
+      })
+      .filter((made) => /^[\t\n\r\x20-\x7e]+$/.test(made))
+      .join("\n");
+    if (layer === "") {
+      break;
+    }
+    unwrapped.push(layer);
+  }
+  return unwrapped;
+}
+
+/** Undo how scripts write characters as codes: `\\u0040`, `\\x40`, `&#64;` and `&#x40;`. */
+function withoutCharacterCodes(text: string): string {
+  return text.replace(
+    /\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,4});|&#(\d{1,5});/gi,
+    (_code, unicode?: string, hex?: string, entityHex?: string, entity?: string) =>
+      String.fromCharCode(
+        entity === undefined
+          ? Number.parseInt(unicode ?? hex ?? entityHex ?? "", 16)
+          : Number(entity),
+      ),
+  );
+}
+
+/** Every reading of a piece of a request that is searched, lowercased. */
+function readingsOf(piece: string): string[] {
+  // Two bytes a character leave a zero beside every letter.
+  const text = piece.slice(0, MOST_CHARACTERS_SEARCHED).replaceAll("\0", "");
+  const decoded = decodedForMatching(text);
+  return [
+    text.toLowerCase(),
+    decoded,
+    withoutCharacterCodes(decoded),
+    ...unwrappedBase64(text).map(decodedForMatching),
+  ];
 }
 
 /** A character that can sit inside a value, so a match beside one is only part of a longer value. */
@@ -98,7 +162,7 @@ export class TypedMemory {
    * "jane@example.com.au".
    */
   remember(fieldKey: string, formKey: string, kind: DetailKind, value: string): void {
-    const made = disguisesOf(value, kind);
+    const made = [...disguisesOf(value, kind), ...rareDisguisesOf(value, kind)];
     if (made.length === 0) {
       return;
     }
@@ -157,20 +221,11 @@ export class TypedMemory {
 
   /**
    * Find a typed value in some pieces of a request (its address, its body), each searched as sent
-   * (lowercased, so Base64's `+` survives) and decoded. The longest match is the one reported.
-   * `kinds` limits the search, as when only passwords count for a destination.
+   * (lowercased, so Base64's `+` survives), decoded, and with Base64 unwrapped. The longest
+   * match is the one reported. `kinds` limits the search, as when only passwords count for a destination.
    */
   findIn(pieces: readonly string[], kinds?: ReadonlySet<DetailKind>): FoundValue | null {
-    const haystacks = [
-      ...new Set(
-        pieces
-          .filter((piece) => piece.length > 0)
-          .flatMap((piece) => [
-            piece.slice(0, MOST_CHARACTERS_SEARCHED).toLowerCase(),
-            decodedForMatching(piece),
-          ]),
-      ),
-    ];
+    const haystacks = [...new Set(pieces.filter((piece) => piece.length > 0).flatMap(readingsOf))];
     let best: { found: FoundValue; length: number } | null = null;
     for (const { kind, disguises } of this.#fields.values()) {
       if (kinds !== undefined && !kinds.has(kind)) {

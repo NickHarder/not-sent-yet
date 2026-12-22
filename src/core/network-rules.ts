@@ -16,6 +16,7 @@ import {
   SIGN_IN_AND_PAYMENT_DOMAINS,
   sessionRecorders,
 } from "./trackers.ts";
+import { BACKGROUND_SENDS } from "./wording.ts";
 
 /** A rule, in the shape `chrome.declarativeNetRequest.updateSessionRules` takes. */
 export interface NetworkRule {
@@ -27,6 +28,8 @@ export interface NetworkRule {
     readonly requestDomains?: readonly string[];
     readonly excludedRequestDomains?: readonly string[];
     readonly excludedInitiatorDomains?: readonly string[];
+    readonly initiatorDomains?: readonly string[];
+    readonly requestMethods?: readonly string[];
     readonly domainType?: "firstParty" | "thirdParty";
     readonly tabIds?: readonly number[];
     readonly resourceTypes: readonly string[];
@@ -73,6 +76,7 @@ const MEANINGS: readonly RuleMeaning[] = [
     how: "as typed" as const,
     company,
   })),
+  { kind: "typing", how: "as typed", company: BACKGROUND_SENDS },
 ];
 
 /** Where the recorders' meanings start. */
@@ -180,6 +184,29 @@ export function recorderRules(firstSerial: number, tabId: number): NetworkRule[]
       resourceTypes: UPLOADS,
     },
   }));
+}
+
+/** The tab Chrome gives a request from a worker that several tabs share. */
+const NO_TAB = -1;
+
+/**
+ * The rule that pauses uploads to listed trackers from a site's pages and workers in a tab, once
+ * typing was passed to a worker: nothing can read what a worker sends, so none is let through.
+ */
+export function workerRule(serial: number, tabId: number, host: string): NetworkRule {
+  return {
+    id: ruleIdOf(serial, MEANINGS.length - 1),
+    priority: HOLD_PRIORITY,
+    action: { type: "block" },
+    condition: {
+      requestDomains: TRACKER_DOMAINS,
+      ...(host === ""
+        ? { tabIds: [tabId] }
+        : { tabIds: [tabId, NO_TAB], initiatorDomains: [host] }),
+      requestMethods: ["post", "put", "patch"],
+      resourceTypes: UPLOADS,
+    },
+  };
 }
 
 /**

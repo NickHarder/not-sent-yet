@@ -96,6 +96,14 @@ describe("TypedMemory", () => {
     });
   });
 
+  it("doesn't look for a short value backwards or as hex, which could turn up by chance", () => {
+    const memory = new TypedMemory();
+    memory.remember("1", "f", "text", "tester");
+    expect(memory.findIn(["xretsetx", "746573746572"])).toBeNull();
+    memory.remember("1", "f", "text", "testers wanted, apply here");
+    expect(memory.findIn(["ereh ylppa ,detnaw sretset"])).toEqual({ kind: "text", how: "encoded" });
+  });
+
   it("keeps at most a set number of versions per field, the newest", () => {
     const memory = new TypedMemory();
     for (let index = 0; index < MOST_DISGUISES_PER_FIELD + 20; index += 1) {

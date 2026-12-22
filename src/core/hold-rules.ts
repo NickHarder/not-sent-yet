@@ -1,11 +1,12 @@
 /**
  * Whether a request should be held: it goes to another site, that site is a known tracker (or any
  * other site, in stricter mode, or for a password), and it carries something you typed and have
- * not submitted. Requests to the page's own site are never held.
+ * not submitted. Requests to the page's own site are only held when they have
+ * the shape of a tracker's, sent through the site.
  */
 import type { DetailKind } from "./disguises.ts";
 import { isThirdParty, siteOf } from "./sites.ts";
-import { type Tracker, trackerAt } from "./trackers.ts";
+import { relayedTrackerAt, type Tracker, trackerAt } from "./trackers.ts";
 import type { FoundValue, TypedMemory } from "./typed-memory.ts";
 
 /** Only passwords are held from sites that are not trackers, unless stricter mode is on. */
@@ -31,7 +32,7 @@ export interface Suspect {
 
 /**
  * Whether a request to an address could be held at all, before its body is read: null lets it go
- * untouched, as for the page's own site.
+ * untouched, as for most requests to the page's own site.
  */
 export function suspectAt(
   address: string,
@@ -44,14 +45,14 @@ export function suspectAt(
     return null;
   }
   const url = URL.parse(address, pageAddress);
-  if (
-    url === null ||
-    !/^(https?|wss?):$/.test(url.protocol) ||
-    !isThirdParty(url.hostname, pageHost)
-  ) {
+  if (url === null || !/^(https?|wss?):$/.test(url.protocol)) {
     return null;
   }
-  const tracker = trackerAt(url);
+  const isOwnSite = !isThirdParty(url.hostname, pageHost);
+  const tracker = (isOwnSite ? null : trackerAt(url)) ?? relayedTrackerAt(url);
+  if (isOwnSite && tracker === null) {
+    return null;
+  }
   if (tracker === null && !isStrict && !memory.isHoldingPassword) {
     return null;
   }
