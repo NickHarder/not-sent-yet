@@ -203,6 +203,17 @@ describe("when it lets go", () => {
     expect(await sends(page, TRACKER, message)).toBe(true);
   });
 
+  it("lets go for a made-up button pressed by keyboard, in another language", async () => {
+    const page = await open(
+      '<input id="p" type="password"><div id="in" role="button" tabindex="0">Anmelden</div>',
+    );
+    await type(page, "#p", PASSWORD);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    expect(await sends(page, UNLISTED, PASSWORD)).toBe(true);
+  });
+
   it("clears its rules when the page goes", async () => {
     const page = await open('<form><input id="e" type="email"></form>');
     await type(page, "#e", EMAIL);
@@ -280,6 +291,27 @@ describe("the site switch", () => {
     await expect.poll(() => popup.locator("#reload").isVisible()).toBe(true);
   });
 
+  it("pauses the frames inside a paused site too", async () => {
+    const formAddress = "https://forms.example.org/f";
+    browser.pages.set(formAddress, '<!doctype html><form><input id="e" type="email"></form>');
+    await browser.setSettings({ pausedSites: ["shop.example"] });
+    const page = await open(`<iframe src="${formAddress}"></iframe>`);
+    const frame = page.frame({ url: formAddress });
+    await frame?.locator("#e").click();
+    await page.keyboard.type(EMAIL);
+    await page.waitForTimeout(300);
+    const arrived = await frame?.evaluate(
+      ([address, email]) =>
+        fetch(`${address}?e=${email}`, { method: "POST", mode: "no-cors", body: email }).then(
+          () => true,
+          () => false,
+        ),
+      [TRACKER, EMAIL] as const,
+    );
+    expect(arrived).toBe(true);
+    await browser.setSettings({ pausedSites: [] });
+  });
+
   it("keeps guarding other sites when a numeric address is paused", async () => {
     await browser.setSettings({ pausedSites: ["192.168.1.1", "[::1]"] });
     const page = await open('<form><input id="e" type="email"></form>');
@@ -310,5 +342,17 @@ describe("cost", () => {
     await page.keyboard.type(" and on", { delay: 10 });
     await page.waitForTimeout(300);
     expect(await ruleIds()).toBe(before);
+  });
+});
+
+describe("the welcome page", () => {
+  it("shows a hold as soon as an email is typed, then lets it go on Submit", async () => {
+    const page = await browser.context.newPage();
+    await page.goto(browser.extensionAddress("welcome.html"));
+    await page.locator("#try-input").pressSequentially(EMAIL);
+    expect(await page.locator("#try-said").textContent()).toMatch(/^Held\./);
+    await page.keyboard.press("Enter");
+    expect(await page.locator("#try-said").textContent()).toMatch(/^You pressed Submit/);
+    expect(browser.arrived).toEqual([]);
   });
 });

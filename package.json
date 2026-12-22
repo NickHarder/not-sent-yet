@@ -1,6 +1,6 @@
 {
   "name": "not-sent-yet",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "A Chrome extension that keeps what you type in forms from trackers until you press Submit. Nothing leaves your browser.",

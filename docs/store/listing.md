@@ -24,9 +24,11 @@ Security) found it on 2,950 of them, and passwords on 52. Not Sent Yet holds tho
 - Save your email or phone number to hold it on every page, even where you're signed in and
   type nothing. Sign-in and payment services, and the site itself, still get it.
 - Shows what it held and from whom, in a short note on the page and in the toolbar popup.
-- Pause any site in one click, or hold from every other site too with the stricter mode.
+- Pause any site in one click. It takes effect at once, and your typing stays.
+- Hold from every other site, not only trackers, with the stricter setting.
 
-Works beside your ad blocker. It has no server, makes no network requests of its own and keeps
+It holds typing it can recognise. A site that disguises it in its own way can get past, so use it
+beside your ad blocker. It has no server, makes no network requests of its own and keeps
 what you type only in the browser's memory until the tab closes. Nothing leaves your browser.
 
 ## Category
@@ -42,7 +44,7 @@ submits the form.
 
 - **Host permission on all sites** and the **content script**: forms that leak are on any site, so
   Not Sent Yet watches typing in form fields on every page to know what to hold. It reads only the
-  fields a person types in, and keeps those values in the browser's session memory.
+  fields a person types or fills in, and keeps those values in memory only.
 - **declarativeNetRequest**: adds rules for the current tab only, while a form has unsent typing,
   that block requests carrying what was typed to trackers, and that pause session recorders. The
   rules are removed when the form is submitted or the tab is closed. For email addresses and
@@ -53,8 +55,8 @@ submits the form.
   unregisters it on sites the person pauses.
 - **storage**: keeps the settings (on or off, paused sites, stricter mode, page note), the email
   addresses and phone numbers the person chooses to save, and the count of sends held, in local
-  storage on the device, never synced; and each tab's typing and holds in session storage, cleared when
-  the tab closes or the browser quits.
+  storage in the browser, never synced; and, in session storage until the tab closes or the browser
+  quits, the list of what was held on each tab (the kind of detail and the company, never the typing).
 - **activeTab**: lets the toolbar popup read which of its rules matched on the current tab, to say
   what it held there.
 
@@ -67,7 +69,7 @@ No. Every script and the tracker list are in the package.
 - Handles "Personally identifiable information" and "Authentication information" only in the sense
   that it reads what the person types into forms, in the browser, to hold it back from trackers. It
   never stores it beyond the tab's session, and never transmits it. Email addresses and phone
-  numbers the person saves on purpose are kept in local storage on the device only, never
+  numbers the person saves on purpose are kept in local storage in the browser only, never
   transmitted. Nothing is collected.
 - Certify: not sold to third parties; not used or transferred for purposes unrelated to the single
   purpose; not used for creditworthiness or lending.

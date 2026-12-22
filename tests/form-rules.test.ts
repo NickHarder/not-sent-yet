@@ -74,6 +74,20 @@ describe("sendingReachOf", () => {
     expect(sendingReachOf(control("SPAN", "", "Log in", false))).toBe("every-form");
   });
 
+  it("knows sending words in other languages, as whole words", () => {
+    for (const words of [
+      "Anmelden",
+      "Se connecter",
+      "Iniciar sesión",
+      "登录",
+      "ログイン",
+      "Войти",
+    ]) {
+      expect(sendingReachOf(control("DIV", "", words)), words).toBe("own-form");
+    }
+    expect(sendingReachOf(control("DIV", "", "Kupfer"))).toBe("nothing");
+  });
+
   it("doesn't send a form from a cookie banner's or a carousel's button", () => {
     for (const words of ["OK", "Next", "Save my choices", "Accept and continue"]) {
       expect(sendingReachOf(control("BUTTON", "button", words, false)), words).toBe("own-form");

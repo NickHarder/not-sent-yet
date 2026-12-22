@@ -131,7 +131,7 @@ describe("saved detail rules", () => {
 describe("noted sends in the popup", () => {
   it("says what went through to a site that isn't a known tracker", () => {
     expect(notedWords(["email"], 1)).toBe(
-      "Not held: your saved email address went to a site that isn’t a known tracker. To hold it there too, turn on Hold from every other site.",
+      "Not held: your saved email address went to a site that isn’t a known tracker. To hold it there too, turn on Hold from more than trackers.",
     );
     expect(notedWords(["email", "phone", "email"], 3)).toContain(
       "email address and phone number went to a site that isn’t a known tracker, 3 times.",

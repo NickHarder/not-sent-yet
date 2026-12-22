@@ -98,6 +98,9 @@ function fieldValueOf(field: HTMLInputElement | HTMLTextAreaElement): string {
 /** The kinds of detail that count when a script filled them in, as a password manager does. */
 const FILLED_KINDS: ReadonlySet<DetailKind> = new Set(["email", "phone", "password"]);
 
+/** Most elements inside a plain element that acts as a button; more is a part of the page. */
+const MOST_CHILDREN_OF_A_BUTTON = 3;
+
 /** How long after Enter a chat box is checked for having been sent, in milliseconds. */
 const CHAT_SENT_AFTER_MILLISECONDS = 60;
 
@@ -169,6 +172,9 @@ export function watchFields(target: Window, listener: FieldWatcherListener): voi
       return null;
     }
     const control = elementClosest.call(origin, "button, input, a, [role='button']") ?? origin;
+    if (control === origin && origin.childElementCount > MOST_CHILDREN_OF_A_BUTTON) {
+      return null;
+    }
     const isInput = control instanceof HTMLInputElement;
     const form =
       isInput || control instanceof HTMLButtonElement
@@ -208,9 +214,21 @@ export function watchFields(target: Window, listener: FieldWatcherListener): voi
     }
   };
 
-  /** Release a field's form on Enter in a one-line field, or in a chat box that Enter empties. */
+  /**
+   * Release a field's form on Enter in a one-line field, in a chat box that Enter empties, or on
+   * Enter or Space on a made-up button, which gets no click of its own.
+   */
   const onKeyDown = (event: Event): void => {
-    if (!(event instanceof KeyboardEvent) || event.key !== "Enter" || event.isComposing) {
+    if (!(event instanceof KeyboardEvent) || event.isComposing) {
+      return;
+    }
+    const isTextField = (element: Element | null): boolean =>
+      element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+    if (!isTextField(originOf(event)) && (event.key === "Enter" || event.key === " ")) {
+      onClick(event);
+      return;
+    }
+    if (event.key !== "Enter") {
       return;
     }
     const field = isTrusted(event) ? originOf(event) : null;

@@ -122,9 +122,7 @@ export function startGuard(): void {
 
   /** A request to an address, if it could be held. */
   const suspect = (address: string): Suspect | null =>
-    typed.isHolding
-      ? suspectAt(address, document.baseURI, pageHost, typed, settings.isStrict)
-      : null;
+    typed.isHolding ? suspectAt(address, location.href, pageHost, typed, settings.isStrict) : null;
 
   /** Decide on a suspect request; report and return true when it is held. */
   const isHeld = (request: Suspect, body: string): boolean => {

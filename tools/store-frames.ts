@@ -1,5 +1,5 @@
 /**
- * The extension family's store frames, the same file in Plot Armor, Plainlink, No Sale and Stand-In: the HTML
+ * The extension family's store frames, the same file in every repository of the family: the HTML
  * of a 1280x800 screenshot, the 440x280 small promo tile and the 1400x560 marquee tile, laid out
  * once so the three listings match (the brand guide's "Store listing assets"). Each repository's
  * image script captures its own pictures and hands them to these frames; only the name, the icon,
@@ -21,6 +21,9 @@ export const familyColors = {
 
 /** The line every listing of the family closes on. */
 export const familyClosingLine = "Nothing leaves your browser.";
+
+/** The closing line of an extension that makes any request of its own, even one with no data. */
+export const familyClosingLineWithRequests = "Nothing about you leaves your browser.";
 
 /** The maker's name, which the family's extensions carry as their endorser. */
 export const familyName = "Nick Harder";
@@ -128,6 +131,28 @@ export function beforeAfterPictures(
     <div>${label(`Without ${member.name}`, familyColors.muted)}${cardPicture(beforeDataUrl, 544, maximumHeightInPixels - 48)}</div>
     <div>${label(`With ${member.name}`, member.deepAccent)}${cardPicture(afterDataUrl, 544, maximumHeightInPixels - 48)}</div>
   </div>`;
+}
+
+/**
+ * The privacy screenshot's picture: the icon and three or four short facts, large enough to read
+ * at the store's half size, in place of a shrunken welcome page.
+ *
+ * @param member - The extension.
+ * @param facts - Each one true for every user and checkable in the code: "No account."
+ */
+export function privacyFactsPicture(member: FamilyMember, facts: readonly string[]): string {
+  const check = `<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" style="flex:none">
+    <circle cx="18" cy="18" r="18" fill="${member.deepAccent}"/>
+    <path d="M10 18.5l5.5 5.5L26 13" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const rows = facts
+    .map(
+      (fact) =>
+        `<div style="display:flex;gap:20px;align-items:center;font-size:32px;font-weight:600">${check}<span>${fact}</span></div>`,
+    )
+    .join("");
+  return `<div class="card" style="display:flex;align-items:center;gap:56px;padding:52px 64px">
+    <img alt="" src="${member.iconDataUrl}" style="width:220px;height:220px">
+    <div style="display:grid;gap:26px">${rows}</div></div>`;
 }
 
 /** The height left for the picture under a headline alone, and under a headline and a subline. */

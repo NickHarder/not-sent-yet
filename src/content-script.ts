@@ -34,6 +34,9 @@ const SEND_EVERY_MILLISECONDS = 120;
 /** How long holds after the first are gathered before they are sent on, in milliseconds. */
 const GATHER_HELD_MILLISECONDS = 400;
 
+/** Most fields held at once: Chrome allows an extension only so many network rules. */
+const MOST_FIELDS = 60;
+
 const isTopFrame = window === window.top;
 
 /** Whether anything was sent for the service worker to forget when the page goes. */
@@ -80,6 +83,9 @@ function fieldTyped(fieldKey: string, formKey: string, kind: DetailKind, value: 
   };
   const sending = sendings.get(fieldKey);
   if (sending === undefined) {
+    if (sendings.size >= MOST_FIELDS) {
+      return;
+    }
     const first = { message, lastSentAt: 0, timer: null };
     sendings.set(fieldKey, first);
     sendField(first);
@@ -141,9 +147,18 @@ function reportHeld(report: unknown): void {
   }
 }
 
-/** Whether typing is held on this page with these settings. */
+/** The hosts this frame sits in: its own, and those of the pages around it. */
+const frameHosts = [
+  location.hostname,
+  ...Array.from(location.ancestorOrigins, (origin) => URL.parse(origin)?.hostname ?? ""),
+];
+
+/** Whether typing is held in this frame with these settings: pausing a site pauses its frames. */
 function isActiveWith(settings: Settings): boolean {
-  return settings.isOn && !settings.pausedSites.some((site) => isInSite(location.hostname, site));
+  return (
+    settings.isOn &&
+    !settings.pausedSites.some((site) => frameHosts.some((host) => isInSite(host, site)))
+  );
 }
 
 // Before anything else, while none of the page's scripts can have run.

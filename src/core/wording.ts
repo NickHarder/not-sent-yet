@@ -95,13 +95,13 @@ export function tabWords(
     case "needs reload":
       return {
         headline: "Not holding on this page yet",
-        subline: "It was open before Not Sent Yet was on. Reload it to start.",
+        subline: "Reload it to start. Save your typing first.",
       };
     case "holding":
       return count === 0
         ? {
             headline: `Nothing held on ${site} yet`,
-            subline: "Type in a form, and trackers wait until you press Submit.",
+            subline: "Trackers wait until you press Submit.",
           }
         : { headline: `Held on ${site}: ${sends(count)}`, subline: "Kept until you press Submit." };
   }
@@ -124,5 +124,5 @@ export function notedWords(kinds: readonly (DetailKind | "typing")[], count: num
   const what =
     names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   const times = count === 1 ? "" : `, ${count.toLocaleString("en-US")} times`;
-  return `Not held: your saved ${what} went to a site that isn’t a known tracker${times}. To hold it there too, turn on Hold from every other site.`;
+  return `Not held: your saved ${what} went to a site that isn’t a known tracker${times}. To hold it there too, turn on Hold from more than trackers.`;
 }

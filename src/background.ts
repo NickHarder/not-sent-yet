@@ -222,6 +222,9 @@ async function handle(message: ContentMessage, tabId: number, frameId: number): 
       return;
     case "released": {
       const state = await readTab(tabId);
+      if (Object.keys(state.fields).length === 0) {
+        return;
+      }
       await releaseFields(
         state,
         (fieldRules) =>
@@ -242,27 +245,28 @@ async function handle(message: ContentMessage, tabId: number, frameId: number): 
 
 /** Register the page guard for the current settings, or unregister it when switched off. */
 async function registerGuard(settings: Settings): Promise<void> {
-  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [GUARD_ID] });
-  if (registered.length > 0) {
-    await chrome.scripting.unregisterContentScripts({ ids: [GUARD_ID] });
-  }
+  const [registered] = await chrome.scripting.getRegisteredContentScripts({ ids: [GUARD_ID] });
   if (!settings.isOn) {
+    if (registered !== undefined) {
+      await chrome.scripting.unregisterContentScripts({ ids: [GUARD_ID] });
+    }
     return;
   }
-  const excludeMatches = excludePatternsFor(settings.pausedSites);
-  await chrome.scripting.registerContentScripts([
-    {
-      id: GUARD_ID,
-      js: ["page-guard.js"],
-      world: "MAIN",
-      matches: ["<all_urls>"],
-      ...(excludeMatches.length > 0 ? { excludeMatches } : {}),
-      allFrames: true,
-      matchOriginAsFallback: true,
-      runAt: "document_start",
-      persistAcrossSessions: true,
-    },
-  ]);
+  const guard: chrome.scripting.RegisteredContentScript = {
+    id: GUARD_ID,
+    js: ["page-guard.js"],
+    world: "MAIN",
+    matches: ["<all_urls>"],
+    excludeMatches: excludePatternsFor(settings.pausedSites),
+    allFrames: true,
+    matchOriginAsFallback: true,
+    runAt: "document_start",
+    persistAcrossSessions: true,
+  };
+  // Changed in place when it is there, so no page opens without it in between.
+  await (registered === undefined
+    ? chrome.scripting.registerContentScripts([guard])
+    : chrome.scripting.updateContentScripts([guard]));
 }
 
 /** Replace the rules for saved details, which apply to every tab. */

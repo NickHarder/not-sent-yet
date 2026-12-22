@@ -29,15 +29,6 @@ export interface Suspect {
   readonly kinds: ReadonlySet<DetailKind> | undefined;
 }
 
-/** An address resolved against the page's, or null when it isn't one. */
-function parsedAddress(address: string, pageAddress: string): URL | null {
-  try {
-    return new URL(address, pageAddress);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Whether a request to an address could be held at all, before its body is read: null lets it go
  * untouched, as for the page's own site.
@@ -52,7 +43,7 @@ export function suspectAt(
   if (!memory.isHolding || /^(data|blob):/i.test(address)) {
     return null;
   }
-  const url = parsedAddress(address, pageAddress);
+  const url = URL.parse(address, pageAddress);
   if (
     url === null ||
     !/^(https?|wss?):$/.test(url.protocol) ||

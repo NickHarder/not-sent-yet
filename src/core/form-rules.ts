@@ -81,6 +81,24 @@ export type SendingReach = "own-form" | "every-form" | "nothing";
 const SENDING_WORDS =
   /\b(submit|send|sign ?(in|up|on)|log ?(in|on)|subscribe|join|register|create( an| your| my)? account|(place|complete)( my| your)? order|buy now|pay( now)?|check ?out|request|book|reserve)\b/i;
 
+/** The same in other languages, for buttons that aren't marked as submit buttons. */
+const SENDING_WORDS_ELSEWHERE = new RegExp(
+  [
+    `(?<!\\p{L})(${[
+      "anmelden|einloggen|registrieren|(ab)?senden|abschicken|abonnieren|bestellen|kaufen|bezahlen",
+      "(se )?connecter|connexion|s.inscrire|envoyer|valider|commander|payer|s.abonner",
+      "iniciar sesión|entrar|acceder|enviar|registrarse|suscribirse|comprar|pagar",
+      "cadastrar|inscrever-se|assinar|accedi|invia|registrati|iscriviti|acquista|paga",
+      "inloggen|aanmelden|registreren|verzenden|versturen|betalen|logga in|skicka|log ind|logg inn",
+      "zaloguj( się)?|wyślij|zarejestruj( się)?|kup|zapłać|giriş yap|gönder|kaydol|üye ol|satın al",
+      "войти|отправить|зарегистрироваться|подписаться|купить|оплатить",
+    ].join("|")})(?!\\p{L})`,
+    "ログイン|サインイン|送信|登録|購入|登录|登入|提交|注册|註冊|发送|發送|购买|支付",
+    "로그인|제출|가입|보내기|결제|구매",
+  ].join("|"),
+  "iu",
+);
+
 /**
  * Words that send the form a button belongs to, but outside any form are as likely a cookie banner's
  * or a carousel's: "OK", "Next", "Save".
@@ -111,7 +129,7 @@ export function sendingReachOf(control: ControlDescription): SendingReach {
   if (!isButton && words.split(/\s+/).length > MOST_BUTTON_WORDS) {
     return "nothing";
   }
-  const isSending = SENDING_WORDS.test(words);
+  const isSending = SENDING_WORDS.test(words) || SENDING_WORDS_ELSEWHERE.test(words);
   const isMovingOn = MOVING_ON_WORDS.test(words);
   if (VIEW_WORDS.test(words) && !isSending && !isMovingOn) {
     return "nothing";
