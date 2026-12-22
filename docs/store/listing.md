@@ -44,8 +44,8 @@ Privacy & Security.
 
 ## Single purpose
 
-Stops web pages from sending what a person types into a form to third parties before the person
-submits the form.
+Keeps what a person puts into a form, by typing or by autofill, from going where they don't know it
+goes before they submit it: to third parties, or into fields the page hides from them.
 
 ## Permission justifications
 
@@ -111,11 +111,11 @@ and `node tools/make-promo-videos.ts` after `npm run build`:
 | `store/images/screenshot-1-effect.png` | "Type freely. Send when you mean it." The shop's sign-up form with the page note. |
 | `store/images/screenshot-2-before-after.png` | "Stop the sends before you submit." What each tracker received without and with Not Sent Yet, from a real run. |
 | `store/images/screenshot-3-popup.png` | "See what it held, and from whom." The popup’s list and its two switches. |
-| `store/images/screenshot-4-control.png` | "Hold your email on every page." The settings page's "Your details", with a saved email, masked. |
+| `store/images/screenshot-4-hidden-fields.png` | "Empty the fields you can’t see." A made-up prize draw whose hidden fields Chrome's own autofill filled in, with the real note and its Put back button. |
 | `store/images/screenshot-5-privacy.png` | "Nothing leaves your browser." Four short facts beside the icon. |
 | `store/images/promo-tile-440x280.png` | Small promo tile: icon and name, full bleed in ochre. |
 | `store/images/marquee-tile-1400x560.png` | Marquee tile, in ochre: icon, name, "An extension by Nick Harder" and the popup's list. |
-| `store/promo-trailer.mp4` | 30 seconds, 1920x1080, with music in A major, for the listing's YouTube video: an email typed into a sign-up box while lines run to Meta, TikTok, a data broker and an ad network ("They already have your email."), the lines cut, a bar that stops the next ones and "Held" on each ("Type freely. Send when you mean it."), the page note, the popup, and the end card. Meta and TikTok are among the companies the Leaky Forms study saw receiving emails before Submit. |
+| `store/promo-trailer.mp4` | 30 seconds, 1920x1080, with music in A major, for the listing's YouTube video: an email typed into a sign-up box while lines run to Meta, TikTok, a data broker and an ad network ("They already have your email."), the lines cut, a bar that stops the next ones and "Held" on each ("Type freely. Send when you mean it."), a form whose hidden fields Chrome fills in and the note as they are emptied ("Not Sent Yet empties them."), the page note, the popup, and the end card. Meta and TikTok are among the companies the Leaky Forms study saw receiving emails before Submit. |
 | `store/promo-video.mp4` | 15 seconds, 1280x720, with music, for X and LinkedIn: the leak, the hold, the end card. |
 | `store/promo-short.mp4` | The same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok. |
 

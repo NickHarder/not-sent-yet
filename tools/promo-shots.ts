@@ -2,7 +2,7 @@
  * The pictures Not Sent Yet's store images and promo videos are made of, taken from the real,
  * built extension in Chromium on the made-up newsletter page of `tests/demo-page.ts` (no real
  * site's name or look), with its made-up trackers answered locally: the page with the note after
- * typing, the popup listing what was held, the settings page, and which of the
+ * typing, the popup listing what was held, a page whose hidden fields Chrome filled in, and which of the
  * page's sends reached each tracker with the extension switched off and on.
  */
 import { mkdtempSync } from "node:fs";
@@ -11,7 +11,14 @@ import { join } from "node:path";
 
 import { type BrowserContext, chromium, type Page, type Worker } from "playwright";
 
-import { DEMO_ADDRESS, demoPage, TRACKER_ADDRESSES } from "../tests/demo-page.ts";
+import { autofill } from "../tests/autofill.ts";
+import {
+  DEMO_ADDRESS,
+  demoPage,
+  HIDING_ADDRESS,
+  hidingPage,
+  TRACKER_ADDRESSES,
+} from "../tests/demo-page.ts";
 
 /** The repository's root, one folder above this tool. */
 const REPOSITORY_ROOT = join(import.meta.dirname, "..");
@@ -31,7 +38,10 @@ export interface TrackerOutcome {
 export interface Shots {
   readonly pageWithNote: Buffer;
   readonly popup: Buffer;
-  readonly settings: Buffer;
+  /** A page whose hidden fields Chrome filled in, with the note that says they were emptied. */
+  readonly pageWithHiddenNote: Buffer;
+  /** That note by itself. */
+  readonly hiddenNote: Buffer;
   readonly outcomes: readonly TrackerOutcome[];
 }
 
@@ -57,6 +67,9 @@ const TRACKERS_SHOWN = [
 
 /** The page's size in the pictures: small, so its words and the note's stay readable in a tile. */
 export const PAGE_SIZE = { width: 700, height: 330 } as const;
+
+/** Where the note about hidden fields sits on that page, with a little room around it. */
+const HIDDEN_NOTE_CLIP = { x: 294, y: 226, width: 400, height: 98 };
 
 /** The made-up page laid out for that size, its form on the left and room for the note. */
 const PAGE_STYLE = `
@@ -114,6 +127,8 @@ export async function takeShots(): Promise<Shots> {
           contentType: "text/html",
           body: demoPage({ dataBroker: `${TRACKER_ADDRESSES.adPixel}/` }),
         });
+      } else if (address === HIDING_ADDRESS) {
+        await route.fulfill({ contentType: "text/html", body: hidingPage() });
       } else if (address.startsWith("chrome-extension:")) {
         await route.continue();
       } else {
@@ -163,27 +178,16 @@ export async function takeShots(): Promise<Shots> {
     await popupPage.waitForTimeout(500);
     const popup = await popupPage.locator("body").screenshot();
 
-    await worker.evaluate(async (details) => chrome.storage.local.set({ savedDetails: details }), {
-      emails: [DEMO_EMAIL],
-      phones: ["+15551234567"],
-    });
-    const settingsPage = await context.newPage();
-    await settingsPage.setViewportSize({ width: 660, height: 1400 });
-    await settingsPage.goto(`chrome-extension://${extensionId}/settings.html`);
-    await settingsPage.waitForTimeout(300);
-    const top = await settingsPage.locator("#your-details").boundingBox();
-    const bottom = await settingsPage.locator("#email-list").boundingBox();
-    const settings = await settingsPage.screenshot({
-      clip: {
-        x: 0,
-        y: (top?.y ?? 0) + 4,
-        width: 660,
-        height: (bottom?.y ?? 0) + (bottom?.height ?? 0) - (top?.y ?? 0) + 16,
-      },
-    });
-    await worker.evaluate(async () => chrome.storage.local.remove("savedDetails"));
+    const hiding = await context.newPage();
+    await hiding.setViewportSize(PAGE_SIZE);
+    await hiding.goto(HIDING_ADDRESS);
+    await hiding.addStyleTag({ content: PAGE_STYLE });
+    await autofill(hiding, "#name");
+    await hiding.waitForTimeout(500);
+    const pageWithHiddenNote = await hiding.screenshot();
+    const hiddenNote = await hiding.screenshot({ clip: HIDDEN_NOTE_CLIP });
 
-    return { pageWithNote, popup, settings, outcomes };
+    return { pageWithNote, popup, pageWithHiddenNote, hiddenNote, outcomes };
   } finally {
     await context.close();
   }
