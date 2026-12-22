@@ -1,7 +1,7 @@
 /**
  * Not Sent Yet end to end: the built extension in Chromium, on a made-up sign-up page served in
  * place of a real site, with made-up trackers served in place of real ones and every request to
- * them recorded. Typing holds the sends that carry what was typed, in both layers; Subscribe
+ * them recorded. Typing holds the sends that carry what was typed, in both layers; Submit
  * releases them; the page's own site always gets its request; pausing the site lets everything go.
  */
 import { createHash } from "node:crypto";
@@ -63,7 +63,7 @@ describe("Not Sent Yet, end to end", () => {
   it("holds every send that carries the typing, and lets the page's own site have it", async () => {
     const page = await openAndType();
     expect(arrivedAt(TRACKER_ADDRESSES.dataBroker)).toEqual([]);
-    expect(arrivedAt(TRACKER_ADDRESSES.analytics)).toEqual([]);
+    expect(arrivedAt(TRACKER_ADDRESSES.secondAds)).toEqual([]);
     expect(arrivedAt(TRACKER_ADDRESSES.adPixel)).toEqual([]);
     expect(arrivedAt(TRACKER_ADDRESSES.unlisted)).toEqual([]);
     expect(arrivedAt(TRACKER_ADDRESSES.recorder)).toEqual([]);
@@ -77,7 +77,7 @@ describe("Not Sent Yet, end to end", () => {
     }, tabId);
     const companies = new Set(state.held.map((entry) => entry.company));
     expect(companies).toContain("LiveRamp");
-    expect(companies).toContain("Google");
+    expect(companies).toContain("TikTok");
     expect(companies).toContain("unlisted-example.net");
     expect(JSON.stringify(state)).not.toContain(EMAIL);
     expect(JSON.stringify(state)).not.toContain("correct horse");
@@ -87,7 +87,7 @@ describe("Not Sent Yet, end to end", () => {
   it("lets the sends go once the form is submitted", async () => {
     const page = await openAndType();
     expect(arrivedAt(TRACKER_ADDRESSES.dataBroker)).toEqual([]);
-    await page.getByRole("button", { name: "Subscribe" }).click();
+    await page.getByRole("button", { name: "Submit" }).click();
     await expect
       .poll(() => arrivedAt(`${TRACKER_ADDRESSES.dataBroker}?after=submit`).length)
       .toBe(1);

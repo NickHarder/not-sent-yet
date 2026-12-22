@@ -41,7 +41,7 @@ don't type on.
 |---|---|
 | `src/content-script.ts` | Isolated world, every frame. Watches typing, fills and submits, and sends each field's value to the service worker. A page where nothing is typed or held sends nothing. |
 | `src/background.ts` | Turns each tab's typed values into `declarativeNetRequest` session rules for that tab: one per address pattern of each value, plus rules pausing recorders. Lifts a form's rules on submit; forgets a tab when it closes or navigates. What a rule stands for is written in its id. |
-| `src/page/guard.ts` | Main world, registered with `chrome.scripting`. Wraps `fetch`, XHR, `sendBeacon`, WebSocket and `src` setters to stop sends whose bodies carry what you typed, which network rules can't see. Requests that couldn't be held pass untouched. |
+| `src/page/guard.ts` | Main world, registered with `chrome.scripting`. Wraps `fetch`, `fetchLater`, XHR, `sendBeacon`, WebSocket, forms posted into frames and `src` setters to stop sends whose bodies carry what you typed, which network rules can't see. Requests that couldn't be held pass untouched. |
 | `src/page/guard-channel.ts` | The private line between those two worlds: a random event name agreed before any page script runs, so a page can't forge a hold or switch the guard off. |
 | `savedDetailRules` in `src/core/network-rules.ts` | Saved details become Chrome network rules for every tab: a hold from listed trackers, and a lower-priority allow rule that only notes sends to other sites for the popup. Saved details are never given to the page. |
 | `src/core/` | Pure rules: disguises, hashes, tracker list, which send to hold, the popup's words. No `chrome`, no DOM. |

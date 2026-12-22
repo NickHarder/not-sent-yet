@@ -2,7 +2,7 @@
  * The pictures Not Sent Yet's store images and promo videos are made of, taken from the real,
  * built extension in Chromium on the made-up newsletter page of `tests/demo-page.ts` (no real
  * site's name or look), with its made-up trackers answered locally: the page with the note after
- * typing, the popup listing what was held, the settings page, the welcome page, and which of the
+ * typing, the popup listing what was held, the settings page, and which of the
  * page's sends reached each tracker with the extension switched off and on.
  */
 import { mkdtempSync } from "node:fs";
@@ -32,32 +32,42 @@ export interface Shots {
   readonly pageWithNote: Buffer;
   readonly popup: Buffer;
   readonly settings: Buffer;
-  readonly welcome: Buffer;
   readonly outcomes: readonly TrackerOutcome[];
 }
 
 /** The page's trackers as the pictures name them, by the start of the address they send to. */
 const TRACKERS_SHOWN = [
   { address: TRACKER_ADDRESSES.dataBroker, company: "LiveRamp", detail: "Your email address" },
+  { address: TRACKER_ADDRESSES.secondAds, company: "TikTok", detail: "Your email address" },
+  { address: TRACKER_ADDRESSES.adPixel, company: "Meta", detail: "Your email, hashed" },
   {
-    address: TRACKER_ADDRESSES.analytics,
-    company: "Google Analytics",
-    detail: "Your email address",
+    address: TRACKER_ADDRESSES.recorder,
+    company: "A session recorder",
+    detail: "A recording of your typing",
   },
-  { address: TRACKER_ADDRESSES.adPixel, company: "Meta Pixel", detail: "Your email, hashed" },
-  { address: TRACKER_ADDRESSES.recorder, company: "Hotjar", detail: "A recording of your typing" },
   {
     address: TRACKER_ADDRESSES.unlisted,
-    company: "An unlisted collector",
+    company: "An unlisted site",
     detail: "Your password",
   },
 ] as const;
 
+/** The page's size in the pictures: small, so its words and the note's stay readable in a tile. */
+export const PAGE_SIZE = { width: 700, height: 330 } as const;
+
+/** The made-up page laid out for that size, its form on the left and room for the note. */
+const PAGE_STYLE = `
+  .top { padding: 8px 20px; } main { width: 232px; margin: 14px 20px; padding: 14px 18px 18px; }
+  main p { display: none; } h1 { font-size: 20px; margin: 0; } label { margin: 8px 0 4px; }
+  input { padding: 7px 10px; } button { margin-top: 14px; padding: 9px; }
+`;
+
 /** Open the page, type as a person would, and leave the email field. */
 async function typeOnPage(context: BrowserContext): Promise<Page> {
   const page = await context.newPage();
-  await page.setViewportSize({ width: 820, height: 640 });
+  await page.setViewportSize(PAGE_SIZE);
   await page.goto(DEMO_ADDRESS);
+  await page.addStyleTag({ content: PAGE_STYLE });
   await page.locator("#email").click();
   await page.keyboard.type(DEMO_EMAIL, { delay: 20 });
   await page.waitForTimeout(300);
@@ -142,7 +152,7 @@ export async function takeShots(): Promise<Shots> {
         return info.active === true ? tabs.filter((tab) => tab.id === id) : query(info);
       }) as typeof chrome.tabs.query;
     }, tabId);
-    await popupPage.setViewportSize({ width: 340, height: 200 });
+    await popupPage.setViewportSize({ width: 320, height: 200 });
     await popupPage.goto(`chrome-extension://${extensionId}/popup.html`);
     await popupPage.waitForTimeout(500);
     const popup = await popupPage.locator("body").screenshot();
@@ -152,26 +162,22 @@ export async function takeShots(): Promise<Shots> {
       phones: ["+15551234567"],
     });
     const settingsPage = await context.newPage();
-    await settingsPage.setViewportSize({ width: 900, height: 1400 });
+    await settingsPage.setViewportSize({ width: 660, height: 1400 });
     await settingsPage.goto(`chrome-extension://${extensionId}/settings.html`);
     await settingsPage.waitForTimeout(300);
     const top = await settingsPage.locator("#your-details").boundingBox();
-    const bottom = await settingsPage.locator("#phone-list").boundingBox();
+    const bottom = await settingsPage.locator("#email-list").boundingBox();
     const settings = await settingsPage.screenshot({
       clip: {
         x: 0,
         y: (top?.y ?? 0) + 4,
-        width: 900,
-        height: (bottom?.y ?? 0) + (bottom?.height ?? 0) - (top?.y ?? 0) + 80,
+        width: 660,
+        height: (bottom?.y ?? 0) + (bottom?.height ?? 0) - (top?.y ?? 0) + 16,
       },
     });
     await worker.evaluate(async () => chrome.storage.local.remove("savedDetails"));
 
-    const welcomePage = await context.newPage();
-    await welcomePage.setViewportSize({ width: 1000, height: 640 });
-    await welcomePage.goto(`chrome-extension://${extensionId}/welcome.html`);
-    const welcome = await welcomePage.screenshot();
-    return { pageWithNote, popup, settings, welcome, outcomes };
+    return { pageWithNote, popup, settings, outcomes };
   } finally {
     await context.close();
   }

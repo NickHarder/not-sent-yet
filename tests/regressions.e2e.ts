@@ -169,6 +169,24 @@ describe("what is held", () => {
     await expect.poll(() => popup.locator("#headline").textContent()).toContain("4 sends");
   });
 
+  it("reads only the start of a large upload", async () => {
+    const page = await open('<form><input id="p" type="password"></form>');
+    await type(page, "#p", PASSWORD);
+    const read = await page.evaluate(async (address) => {
+      let bytesRead = 0;
+      const decode = TextDecoder.prototype.decode;
+      TextDecoder.prototype.decode = function (input, options) {
+        bytesRead += (input as Uint8Array).byteLength;
+        return decode.call(this, input, options);
+      };
+      await fetch(address, { method: "POST", mode: "no-cors", body: new Uint8Array(5_000_000) });
+      return bytesRead;
+    }, UNLISTED);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThan(2_000_000);
+    expect(browser.arrivedAt(UNLISTED)).toHaveLength(1);
+  });
+
   it("fails a held request the way the browser does", async () => {
     const page = await open('<form><input id="e" type="email"></form>');
     await type(page, "#e", EMAIL);
