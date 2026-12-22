@@ -37,6 +37,8 @@ export interface TrackerOutcome {
 /** Every picture the store images and videos use. */
 export interface Shots {
   readonly pageWithNote: Buffer;
+  /** That page's note by itself, four device pixels to a CSS pixel, to be shown large. */
+  readonly note: Buffer;
   readonly popup: Buffer;
   /** A page whose hidden fields Chrome filled in, with the note that says they were emptied. */
   readonly pageWithHiddenNote: Buffer;
@@ -70,6 +72,9 @@ export const PAGE_SIZE = { width: 700, height: 330 } as const;
 
 /** Where the note about hidden fields sits on that page, with a little room around it. */
 const HIDDEN_NOTE_CLIP = { x: 294, y: 226, width: 400, height: 98 };
+
+/** The box of the note about a held send on the first page. */
+const NOTE_CLIP = { x: 304, y: 256, width: 380, height: 58 };
 
 /** The made-up page laid out for that size, its form on the left and room for the note. */
 const PAGE_STYLE = `
@@ -153,6 +158,11 @@ export async function takeShots(): Promise<Shots> {
     const page = await typeOnPage(context);
     const arrivedWith = [...arrived];
     const pageWithNote = await page.screenshot();
+    const devtools = await context.newCDPSession(page);
+    const largeNote = await devtools.send("Page.captureScreenshot", {
+      clip: { ...NOTE_CLIP, scale: 2 },
+    });
+    const note = Buffer.from(largeNote.data, "base64");
     const outcomes = TRACKERS_SHOWN.map((tracker) => ({
       company: tracker.company,
       detail: tracker.detail,
@@ -187,7 +197,7 @@ export async function takeShots(): Promise<Shots> {
     const pageWithHiddenNote = await hiding.screenshot();
     const hiddenNote = await hiding.screenshot({ clip: HIDDEN_NOTE_CLIP });
 
-    return { pageWithNote, popup, pageWithHiddenNote, hiddenNote, outcomes };
+    return { pageWithNote, note, popup, pageWithHiddenNote, hiddenNote, outcomes };
   } finally {
     await context.close();
   }
