@@ -105,7 +105,7 @@ and `node tools/make-promo-videos.ts` after `npm run build`:
 | `store/images/screenshot-5-privacy.png` | "Nothing leaves your browser." Four short facts beside the icon. |
 | `store/images/promo-tile-440x280.png` | Small promo tile: icon and name, full bleed in ochre. |
 | `store/images/marquee-tile-1400x560.png` | Marquee tile, in ochre: icon, name, "An extension by Nick Harder" and the popup's list. |
-| `store/promo-trailer.mp4` | 30 seconds, 1920x1080, with music in A major, for the listing's YouTube video: an email typed into a sign-up box while lines run to LiveRamp, Meta, TikTok and Taboola ("They already have your email."), the lines cut, a bar that stops the next ones and "Held" on each ("Type freely. Send when you mean it."), the page note, the popup, and the end card. The four companies are among those the Leaky Forms study saw receiving emails before Submit. |
+| `store/promo-trailer.mp4` | 30 seconds, 1920x1080, with music in A major, for the listing's YouTube video: an email typed into a sign-up box while lines run to Meta, TikTok, a data broker and an ad network ("They already have your email."), the lines cut, a bar that stops the next ones and "Held" on each ("Type freely. Send when you mean it."), the page note, the popup, and the end card. Meta and TikTok are among the companies the Leaky Forms study saw receiving emails before Submit. |
 | `store/promo-video.mp4` | 15 seconds, 1280x720, with music, for X and LinkedIn: the leak, the hold, the end card. |
 | `store/promo-short.mp4` | The same 15 seconds upright, 1080x1920, for Shorts, Reels and TikTok. |
 

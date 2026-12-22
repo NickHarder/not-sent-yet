@@ -35,9 +35,12 @@ export interface Shots {
   readonly outcomes: readonly TrackerOutcome[];
 }
 
-/** The page's trackers as the pictures name them, by the start of the address they send to. */
+/**
+ * The page's trackers as the pictures name them, by the start of the address they send to. Only
+ * Meta and TikTok are named: both say their pixels hash emails, and the Leaky Forms study saw both
+ * get them before Submit.
+ */
 const TRACKERS_SHOWN = [
-  { address: TRACKER_ADDRESSES.dataBroker, company: "LiveRamp", detail: "Your email, hashed" },
   { address: TRACKER_ADDRESSES.secondAds, company: "TikTok", detail: "Your email, hashed" },
   { address: TRACKER_ADDRESSES.adPixel, company: "Meta", detail: "Your email, hashed" },
   {
@@ -107,7 +110,10 @@ export async function takeShots(): Promise<Shots> {
     await context.route("**/*", async (route) => {
       const address = route.request().url();
       if (address === DEMO_ADDRESS) {
-        await route.fulfill({ contentType: "text/html", body: demoPage() });
+        await route.fulfill({
+          contentType: "text/html",
+          body: demoPage({ dataBroker: `${TRACKER_ADDRESSES.adPixel}/` }),
+        });
       } else if (address.startsWith("chrome-extension:")) {
         await route.continue();
       } else {
