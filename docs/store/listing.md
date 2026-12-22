@@ -66,11 +66,21 @@ No. Every script and the tracker list are in the package.
 
 ## Data usage (privacy practices tab)
 
-- Handles "Personally identifiable information" and "Authentication information" only in the sense
-  that it reads what the person types into forms, in the browser, to hold it back from trackers. It
-  never stores it beyond the tab's session, and never transmits it. Email addresses and phone
-  numbers the person saves on purpose are kept in local storage in the browser only, never
-  transmitted. Nothing is collected.
+Chrome asks for what an extension handles, even when it stays in the browser. Tick these six:
+
+- **Personally identifiable information**: names, email addresses and phone numbers typed into
+  forms, and any email address or phone number the person saves in Settings.
+- **Authentication information**: passwords typed or filled in.
+- **Financial and payment information**: a card number typed into a watched text field.
+- **Personal communications**: messages typed into text boxes.
+- **User activity**: typing in form fields, and pressing Submit.
+- **Website content**: the requests a page makes, read to find what was typed in them.
+
+Leave the rest unticked: health information, location and web history. It doesn't look for them.
+
+None of it is sent anywhere. What is typed stays in the browser's memory until the form is submitted
+or the page closes. Only details the person saves are stored, in this browser.
+
 - Certify: not sold to third parties; not used or transferred for purposes unrelated to the single
   purpose; not used for creditworthiness or lending.
 
