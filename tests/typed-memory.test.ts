@@ -112,6 +112,46 @@ describe("TypedMemory", () => {
     expect(memory.findIn(["value number 0&"])).toBeNull();
     expect(memory.findIn([`value number ${MOST_DISGUISES_PER_FIELD + 19}`])).not.toBeNull();
   });
+
+  it("finds a typed email, Base64-encoded email, and password padded past 256 KiB", () => {
+    const memory = new TypedMemory();
+    memory.remember("1", "signup", "email", "jane.doe@example.com");
+    memory.remember("2", "signup", "password", "hunter2!");
+    const padding = " ".repeat(300 * 1024);
+    expect(memory.findIn([`${padding}jane.doe@example.com`])).toEqual({
+      kind: "email",
+      how: "as typed",
+    });
+    const encodedEmail = btoa("jane.doe@example.com").replace(/=+$/, "");
+    expect(memory.findIn([`${padding}${encodedEmail}`])).toEqual({
+      kind: "email",
+      how: "encoded",
+    });
+    expect(memory.findIn([`${padding}p=hunter2!`])).toEqual({
+      kind: "password",
+      how: "as typed",
+    });
+  });
+
+  it("finds a typed email straddling the 256 KiB window boundary", () => {
+    const memory = new TypedMemory();
+    memory.remember("1", "signup", "email", "jane.doe@example.com");
+    const payload = `${" ".repeat(256 * 1024 - 5)}jane.doe@example.com`;
+    expect(memory.findIn([payload])).toEqual({
+      kind: "email",
+      how: "as typed",
+    });
+  });
+
+  it("finds a typed email appended at the tail after 2 MiB of padding", () => {
+    const memory = new TypedMemory();
+    memory.remember("1", "signup", "email", "jane.doe@example.com");
+    const payload = `${" ".repeat(2 * 1024 * 1024)}jane.doe@example.com`;
+    expect(memory.findIn([payload])).toEqual({
+      kind: "email",
+      how: "as typed",
+    });
+  });
 });
 
 describe("decodedForMatching", () => {
