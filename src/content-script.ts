@@ -341,7 +341,10 @@ window.addEventListener("pageshow", (event) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((raw, _sender, respond) => {
+chrome.runtime.onMessage.addListener((raw, sender, respond) => {
+  if (sender.id !== chrome.runtime.id) {
+    return false;
+  }
   const asked = checkTextFrom(raw);
   if (asked !== null) {
     respond(findTypedHere(asked));
@@ -355,7 +358,10 @@ chrome.runtime.onMessage.addListener((raw, _sender, respond) => {
 });
 
 if (isTopFrame) {
-  chrome.runtime.onMessage.addListener((raw, _sender, respond) => {
+  chrome.runtime.onMessage.addListener((raw, sender, respond) => {
+    if (sender.id !== chrome.runtime.id) {
+      return false;
+    }
     if (isStatusRequest(raw)) {
       const status: PageStatus = { startedAt, needsReload: isActive && !guard.hasGuard };
       respond(status);

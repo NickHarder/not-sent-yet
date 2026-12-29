@@ -17,8 +17,40 @@ export const MOST_DISGUISES_PER_FIELD = 150;
 /** Most fields remembered at once, so a page with endless fields can't fill the memory. */
 export const MOST_FIELDS = 100;
 
-/** Most characters of a request that are searched; the rest is ignored. */
+/** Most characters of one window of a request that are searched at once. */
 export const MOST_CHARACTERS_SEARCHED = 256 * 1024;
+
+/** Characters shared by adjacent search windows so a value on a boundary is never split. */
+export const WINDOW_OVERLAP_CHARACTERS = 4 * 1024;
+
+/** Most leading windows searched before also checking the tail of a very large request. */
+export const MOST_WINDOWS_SEARCHED = 4;
+
+/** Split a request piece into overlapping windows plus its tail so padding cannot hide a value. */
+export function searchWindowsOf(piece: string): string[] {
+  if (piece.length <= MOST_CHARACTERS_SEARCHED) {
+    return [piece];
+  }
+  const stride = MOST_CHARACTERS_SEARCHED - WINDOW_OVERLAP_CHARACTERS;
+  const windows: string[] = [];
+  let lastEnd = 0;
+  for (let windowIndex = 0; windowIndex < MOST_WINDOWS_SEARCHED; windowIndex += 1) {
+    const start = windowIndex * stride;
+    if (start >= piece.length) {
+      break;
+    }
+    const end = Math.min(start + MOST_CHARACTERS_SEARCHED, piece.length);
+    windows.push(piece.slice(start, end));
+    lastEnd = end;
+    if (end >= piece.length) {
+      break;
+    }
+  }
+  if (lastEnd < piece.length) {
+    windows.push(piece.slice(-MOST_CHARACTERS_SEARCHED));
+  }
+  return windows;
+}
 
 /** A typed value found inside a request. */
 export interface FoundValue {
@@ -99,10 +131,10 @@ function withoutCharacterCodes(text: string): string {
   );
 }
 
-/** Every reading of a piece of a request that is searched, lowercased. */
-function readingsOf(piece: string): string[] {
+/** Every reading of one search window of a request, lowercased. */
+function readingsOfWindow(windowText: string): string[] {
   // Two bytes a character leave a zero beside every letter.
-  const text = piece.slice(0, MOST_CHARACTERS_SEARCHED).replaceAll("\0", "");
+  const text = windowText.slice(0, MOST_CHARACTERS_SEARCHED).replaceAll("\0", "");
   const decoded = decodedForMatching(text);
   return [
     text.toLowerCase(),
@@ -110,6 +142,11 @@ function readingsOf(piece: string): string[] {
     withoutCharacterCodes(decoded),
     ...unwrappedBase64(text).map(decodedForMatching),
   ];
+}
+
+/** Every reading of a piece of a request across its searched windows, lowercased. */
+function readingsOf(piece: string): string[] {
+  return searchWindowsOf(piece).flatMap(readingsOfWindow);
 }
 
 /** A character that can sit inside a value, so a match beside one is only part of a longer value. */

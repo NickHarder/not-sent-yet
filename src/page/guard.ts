@@ -21,6 +21,7 @@ import { MOST_CHARACTERS_SEARCHED, TypedMemory } from "../core/typed-memory.ts";
 import type { AskAnswer, AskMessage, PauseWorkersMessage } from "../messages.ts";
 import { EVERY_FORM_KEY, watchFields } from "./field-watcher.ts";
 import { openGuardEnd } from "./guard-channel.ts";
+import { sharedMemories, shareMemory } from "./share-memory.ts";
 
 /** What the content script tells the guard. */
 export interface GuardSettings {
@@ -31,9 +32,6 @@ export interface GuardSettings {
   /** Whether something may be typed in another frame of the tab. */
   readonly mayOthersType: boolean;
 }
-
-/** A blank frame asks the page that made it to share its memory with this event. */
-const SHARE_EVENT = "not-sent-yet:share";
 
 /** An address that always fails, so a held request ends in the browser's own network error. */
 const FAILING_ADDRESS = "blob:not-sent-yet";
@@ -102,7 +100,16 @@ function syncBodyText(body: unknown): string | null {
   }
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
     const bytes = bytesOf(body);
-    return isGzip(bytes) ? null : new TextDecoder().decode(bytes.subarray(0, MOST_BYTES_READ));
+    if (isGzip(bytes)) {
+      return null;
+    }
+    const decoder = new TextDecoder();
+    if (bytes.byteLength <= MOST_BYTES_READ) {
+      return decoder.decode(bytes);
+    }
+    const head = decoder.decode(bytes.subarray(0, MOST_BYTES_READ));
+    const tail = decoder.decode(bytes.subarray(bytes.byteLength - MOST_CHARACTERS_SEARCHED));
+    return `${head}\n${tail}`;
   }
   if (body instanceof Blob) {
     return null;
@@ -121,7 +128,12 @@ async function bodyText(body: unknown): Promise<string> {
     if (isGzip(new Uint8Array(await blob.slice(0, 2).arrayBuffer()))) {
       return await startOf(blob.stream().pipeThrough(new DecompressionStream("gzip")));
     }
-    return await blob.slice(0, MOST_BYTES_READ).text();
+    if (blob.size <= MOST_BYTES_READ) {
+      return await blob.text();
+    }
+    const head = await blob.slice(0, MOST_BYTES_READ).text();
+    const tail = await blob.slice(blob.size - MOST_CHARACTERS_SEARCHED).text();
+    return `${head}\n${tail}`;
   } catch {
     return "";
   }
@@ -265,9 +277,13 @@ export function startGuard(): void {
     if (relay === null || body === "") {
       return false;
     }
+    const text =
+      body.length > MOST_CHARACTERS_SEARCHED
+        ? `${body.slice(0, MOST_CHARACTERS_SEARCHED / 2)}\n${body.slice(-(MOST_CHARACTERS_SEARCHED / 2 - 1))}`
+        : body;
     const question: AskMessage = {
       type: "ask",
-      text: body.slice(0, MOST_CHARACTERS_SEARCHED),
+      text,
       company: relay.tracker.company,
       site: relay.site,
     };
@@ -551,34 +567,4 @@ export function startGuard(): void {
       },
     });
   };
-}
-
-/**
- * The memory of the page that made this frame, when that page is ours to read (a blank frame or one
- * of the same site): scripts send from such frames what was typed outside them.
- */
-function sharedMemories(): TypedMemoryReader[] {
-  if (window.parent === window) {
-    return [];
-  }
-  const found: TypedMemoryReader[] = [];
-  try {
-    const share = (reader: TypedMemoryReader): void => {
-      found.push(reader);
-    };
-    window.parent.document.dispatchEvent(new CustomEvent(SHARE_EVENT, { detail: share }));
-  } catch {
-    // Another site's page: nothing to share.
-  }
-  return found;
-}
-
-/** Answer the frames this page makes. The reader only says whether a text holds typed values. */
-function shareMemory(reader: TypedMemoryReader): void {
-  document.addEventListener(SHARE_EVENT, (event) => {
-    const { detail } = event as CustomEvent<unknown>;
-    if (typeof detail === "function") {
-      detail(reader);
-    }
-  });
 }
